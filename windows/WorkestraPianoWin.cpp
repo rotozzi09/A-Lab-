@@ -1,3 +1,9 @@
+#ifndef WINVER
+#define WINVER 0x0A00
+#endif
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -22,13 +28,12 @@
 #include <audioclient.h>
 #include <avrt.h>
 #include <mmsystem.h>
+#include <mmreg.h>
 #include <propsys.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mferror.h>
-#include <initguid.h>
-#include <functiondiscoverykeys_devpkey.h>
 
 #include "WebView2.h"
 #include "CrossPlatformHost.h"
@@ -63,6 +68,15 @@ using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 
 namespace {
+
+const PROPERTYKEY kPropDeviceFriendlyName = {
+    { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } },
+    14
+};
+
+const GUID kSubFormatIeeeFloat = {
+    0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 }
+};
 
 // ============================================================================
 // UTF-8 / UTF-16 & Path Helpers
@@ -806,7 +820,7 @@ private:
                     if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &props)) && props) {
                         PROPVARIANT var;
                         PropVariantInit(&var);
-                        if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &var)) && var.vt == VT_LPWSTR && var.pwszVal) {
+                        if (SUCCEEDED(props->GetValue(kPropDeviceFriendlyName, &var)) && var.vt == VT_LPWSTR && var.pwszVal) {
                             name = wideToUtf8(var.pwszVal);
                         }
                         PropVariantClear(&var);
@@ -872,7 +886,7 @@ private:
                 fmt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
                 fmt.Samples.wValidBitsPerSample = 32;
                 fmt.dwChannelMask = (fmt.Format.nChannels >= 2) ? (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT) : SPEAKER_FRONT_CENTER;
-                fmt.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+                fmt.SubFormat = kSubFormatIeeeFloat;
 
                 WAVEFORMATEX* closest = nullptr;
                 HRESULT sup = client->IsFormatSupported(AUDCLNT_SHAREMODE_SHARED, &fmt.Format, &closest);
@@ -897,7 +911,7 @@ private:
                     const UINT32 outCh = chosen->nChannels;
                     const bool isFloat = (chosen->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) ||
                                          (chosen->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
-                                          reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(chosen)->SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+                                          IsEqualGUID(reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(chosen)->SubFormat, kSubFormatIeeeFloat));
 
                     std::vector<float> bufL(bufferFrames, 0.0f);
                     std::vector<float> bufR(bufferFrames, 0.0f);

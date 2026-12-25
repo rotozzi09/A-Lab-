@@ -2,21 +2,17 @@ name: Build Windows x64 (.exe)
 
 on:
   push:
-    branches: [ main, master ]
-    tags:
-      - 'v*'
   pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
     inputs:
       build_avx2:
         description: 'Build extra Windows x64 AVX2/FMA optimization variant'
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-windows-${{ github.ref }}
@@ -39,10 +35,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path vendor/stb)) {
+            git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
-      - name: Build, Test & Package Windows x64 (SSE2/DAZ Baseline)
+      - name: Build, Test & Stage WorkestraPiano.exe (Windows x64)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -50,35 +48,35 @@ jobs:
 
           $ninja = Get-Command ninja -ErrorAction SilentlyContinue
           if ($ninja) {
-            cmake -S . -B build-win64-sse2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DNORD_ENABLE_AVX2=OFF -DNORD_BUILD_TESTS=ON -DNORD_BUILD_WINDOWS_APP=ON; Assert-Exit
-            cmake --build build-win64-sse2 --parallel; Assert-Exit
-            ctest --test-dir build-win64-sse2 --output-on-failure --no-tests=error; Assert-Exit
+            cmake -S . -B build-win64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DNORD_ENABLE_AVX2=OFF -DNORD_BUILD_TESTS=ON -DNORD_BUILD_WINDOWS_APP=ON; Assert-Exit
+            cmake --build build-win64 --parallel; Assert-Exit
+            ctest --test-dir build-win64 --output-on-failure --no-tests=error; Assert-Exit
           } else {
-            cmake -S . -B build-win64-sse2 -A x64 -DNORD_ENABLE_AVX2=OFF -DNORD_BUILD_TESTS=ON -DNORD_BUILD_WINDOWS_APP=ON; Assert-Exit
-            cmake --build build-win64-sse2 --config Release --parallel; Assert-Exit
-            ctest --test-dir build-win64-sse2 -C Release --output-on-failure --no-tests=error; Assert-Exit
+            cmake -S . -B build-win64 -A x64 -DNORD_ENABLE_AVX2=OFF -DNORD_BUILD_TESTS=ON -DNORD_BUILD_WINDOWS_APP=ON; Assert-Exit
+            cmake --build build-win64 --config Release --parallel; Assert-Exit
+            ctest --test-dir build-win64 -C Release --output-on-failure --no-tests=error; Assert-Exit
           }
 
-          $exeApp = Get-ChildItem -Path build-win64-sse2 -Recurse -Filter "WorkestraPiano.exe" | Select-Object -First 1
-          $dllWv2 = Get-ChildItem -Path build-win64-sse2 -Recurse -Filter "WebView2Loader.dll" | Select-Object -First 1
-          $libEng = Get-ChildItem -Path build-win64-sse2 -Recurse -Filter "WorkestraNativeAudio.lib" | Select-Object -First 1
+          $exeApp = Get-ChildItem -Path build-win64 -Recurse -Filter "WorkestraPiano.exe" | Select-Object -First 1
+          $dllWv2 = Get-ChildItem -Path build-win64 -Recurse -Filter "WebView2Loader.dll" | Select-Object -First 1
           if (-not $exeApp) { throw "WorkestraPiano.exe was not produced" }
           if (-not $dllWv2) { throw "WebView2Loader.dll was not produced" }
-          if (-not $libEng) { throw "WorkestraNativeAudio.lib was not produced" }
 
-          New-Item -ItemType Directory -Force -Path dist/app-win64, dist/sdk-win64/include, dist/sdk-win64/lib, dist/artifacts | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/app-win64 | Out-Null
           Copy-Item $exeApp.FullName dist/app-win64/
           Copy-Item $dllWv2.FullName dist/app-win64/
           Copy-Item -Recurse -Force (Join-Path $exeApp.DirectoryName "WebUI") dist/app-win64/
-          Compress-Archive -Path dist/app-win64/* -DestinationPath dist/artifacts/WorkestraPiano-Windows-x64.zip -Force
+          Get-ChildItem dist/app-win64
 
-          Copy-Item $libEng.FullName dist/sdk-win64/lib/
-          Copy-Item Source/*.h dist/sdk-win64/include/
-          Copy-Item CMakeLists.txt dist/sdk-win64/
-          Compress-Archive -Path dist/sdk-win64/* -DestinationPath dist/artifacts/WorkestraNativeAudio-Windows-x64-SDK.zip -Force
+      - name: Upload WorkestraPiano.exe (Windows x64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorkestraPiano-Windows-x64-EXE
+          path: dist/app-win64/
+          if-no-files-found: error
 
-      - name: Build, Test & Package Windows x64 (AVX2/FMA)
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_avx2 }}
+      - name: Build, Test & Stage WorkestraPiano.exe (AVX2/FMA)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_avx2 }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -104,11 +102,11 @@ jobs:
           Copy-Item $exeApp.FullName dist/app-win64-avx2/
           Copy-Item $dllWv2.FullName dist/app-win64-avx2/
           Copy-Item -Recurse -Force (Join-Path $exeApp.DirectoryName "WebUI") dist/app-win64-avx2/
-          Compress-Archive -Path dist/app-win64-avx2/* -DestinationPath dist/artifacts/WorkestraPiano-Windows-x64-AVX2.zip -Force
 
-      - name: Upload Windows x64 Artifacts
+      - name: Upload WorkestraPiano.exe (Windows x64 AVX2)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_avx2 }}
         uses: actions/upload-artifact@v4
         with:
-          name: WorkestraPiano-Windows-x64
-          path: dist/artifacts/*.zip
+          name: WorkestraPiano-Windows-x64-AVX2-EXE
+          path: dist/app-win64-avx2/
           if-no-files-found: error

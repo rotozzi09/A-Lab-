@@ -2,15 +2,11 @@ name: Build macOS (Intel & ARM)
 
 on:
   push:
-    branches: [ main, master ]
-    tags:
-      - 'v*'
   pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-macos-${{ github.ref }}
@@ -43,7 +39,9 @@ jobs:
 
       - name: Clone stb for SF3 Ogg Vorbis
         run: |
-          git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
+          if [ ! -d vendor/stb ]; then
+            git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
+          fi
 
       - name: Configure & Build C++ Engine (${{ matrix.label }})
         run: |
@@ -91,7 +89,7 @@ jobs:
             DEVELOPMENT_TEAM="" \
             clean build
 
-      - name: Verify & Package macOS Artifacts (${{ matrix.label }})
+      - name: Package WorkestraPiano.dmg (${{ matrix.label }})
         run: |
           APP_PATH="build-xcode/DerivedData/Build/Products/Release/WorkestraPiano.app"
           test -d "$APP_PATH"
@@ -99,21 +97,17 @@ jobs:
           test -f "$APP_PATH/Contents/Resources/WebUI/index.html"
           test -f "$APP_PATH/Contents/Resources/WebUI/js/app.js"
 
-          mkdir -p dist/artifacts dist/lib-pkg/include dist/lib-pkg/lib
-          ditto -c -k --sequesterRsrc --keepParent \
-            "$APP_PATH" \
-            "dist/artifacts/WorkestraPiano-macOS-${{ matrix.label }}.zip"
+          mkdir -p dist/dmg-src dist/dmg-out
+          ditto "$APP_PATH" dist/dmg-src/WorkestraPiano.app
+          ln -s /Applications dist/dmg-src/Applications
+          hdiutil create -volname "WorkestraPiano" \
+            -srcfolder dist/dmg-src \
+            -ov -format UDZO \
+            "dist/dmg-out/WorkestraPiano-macOS-${{ matrix.label }}.dmg"
 
-          cp build-cmake/libWorkestraNativeAudio.a dist/lib-pkg/lib/
-          cp Source/*.h dist/lib-pkg/include/
-          cp CMakeLists.txt dist/lib-pkg/
-          ditto -c -k --sequesterRsrc \
-            dist/lib-pkg \
-            "dist/artifacts/WorkestraNativeAudio-macOS-${{ matrix.label }}.zip"
-
-      - name: Upload macOS Artifacts (${{ matrix.label }})
+      - name: Upload WorkestraPiano.dmg (${{ matrix.label }})
         uses: actions/upload-artifact@v4
         with:
           name: WorkestraPiano-macOS-${{ matrix.label }}
-          path: dist/artifacts/*.zip
+          path: dist/dmg-out/WorkestraPiano-macOS-${{ matrix.label }}.dmg
           if-no-files-found: error
