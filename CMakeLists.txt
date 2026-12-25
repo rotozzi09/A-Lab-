@@ -10,16 +10,19 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Build Universal Binary for Apple Silicon and Intel Macs" FORCE)
 endif()
 
-include(FetchContent)
-
 # stb (Ogg Vorbis decoder for SF3 and standalone .ogg fallback)
-FetchContent_Declare(
-    stb
-    GIT_REPOSITORY https://github.com/nothings/stb.git
-    GIT_TAG        master
-    GIT_SHALLOW    TRUE
-)
-FetchContent_MakeAvailable(stb)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vendor/stb/stb_vorbis.c")
+    set(stb_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/stb")
+else()
+    include(FetchContent)
+    FetchContent_Declare(
+        stb
+        GIT_REPOSITORY https://github.com/nothings/stb.git
+        GIT_TAG        master
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(stb)
+endif()
 
 option(NORD_ENABLE_JUCE "Build with JUCE AudioFormatManager integration for WAV/AIFF/FLAC/OGG/MP3" OFF)
 option(NORD_ENABLE_AVX2 "Enable AVX2/FMA instructions when compiling for x86_64 hosts" OFF)

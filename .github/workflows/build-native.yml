@@ -44,13 +44,17 @@ jobs:
             node --check "$f"
           done
 
+      - name: Clone stb for SF3 Ogg Vorbis
+        run: |
+          git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
+
       - name: Configure & Test C++ Engine (Linux x64)
         run: |
           cmake -S . -B build-linux \
             -DCMAKE_BUILD_TYPE=Release \
             -DNORD_BUILD_TESTS=ON
           cmake --build build-linux --parallel
-          ctest --test-dir build-linux --output-on-failure
+          ctest --test-dir build-linux --output-on-failure --no-tests=error
 
   windows-x64:
     name: Windows x64 (MSVC SSE2 & AVX2)
@@ -59,49 +63,85 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Clone stb for SF3 Ogg Vorbis
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Configure & Build Windows x64 (SSE2/DAZ Baseline)
+      - name: Build, Test & Package Windows x64 (SSE2/DAZ Baseline)
         shell: pwsh
         run: |
-          cmake -S . -B build-win64-sse2 -G "Visual Studio 17 2022" -A x64 `
-            -DNORD_ENABLE_AVX2=OFF `
-            -DNORD_BUILD_TESTS=ON `
-            -DFETCHCONTENT_SOURCE_DIR_STB="$PWD/vendor/stb"
-          cmake --build build-win64-sse2 --config Release --parallel
-          ctest --test-dir build-win64-sse2 -C Release --output-on-failure
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Step([string]$cmd, [string[]]$args) {
+            Write-Host ">> $cmd $($args -join ' ')"
+            & $cmd @args
+            if ($LASTEXITCODE -ne 0) {
+              throw "Command '$cmd' failed with exit code $LASTEXITCODE"
+            }
+          }
 
-      - name: Package Windows x64 Baseline Artifact
-        shell: pwsh
-        run: |
+          $ninja = Get-Command ninja -ErrorAction SilentlyContinue
+          if ($ninja) {
+            Invoke-Step cmake @("-S", ".", "-B", "build-win64-sse2", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DNORD_ENABLE_AVX2=OFF", "-DNORD_BUILD_TESTS=ON")
+            Invoke-Step cmake @("--build", "build-win64-sse2", "--parallel")
+            Invoke-Step ctest @("--test-dir", "build-win64-sse2", "--output-on-failure", "--no-tests=error")
+          } else {
+            Invoke-Step cmake @("-S", ".", "-B", "build-win64-sse2", "-A", "x64", "-DNORD_ENABLE_AVX2=OFF", "-DNORD_BUILD_TESTS=ON")
+            Invoke-Step cmake @("--build", "build-win64-sse2", "--config", "Release", "--parallel")
+            Invoke-Step ctest @("--test-dir", "build-win64-sse2", "-C", "Release", "--output-on-failure", "--no-tests=error")
+          }
+
+          $lib = Get-ChildItem -Path build-win64-sse2 -Recurse -Filter "WorkestraNativeAudio.lib" | Select-Object -First 1
+          $exe = Get-ChildItem -Path build-win64-sse2 -Recurse -Filter "WorkestraAudioCheck.exe" | Select-Object -First 1
+          if (-not $lib) { throw "WorkestraNativeAudio.lib was not produced" }
+          if (-not $exe) { throw "WorkestraAudioCheck.exe was not produced" }
+
           New-Item -ItemType Directory -Force -Path dist/win64-x64/include, dist/win64-x64/lib, dist/win64-x64/bin, dist/artifacts | Out-Null
-          Copy-Item build-win64-sse2/Release/WorkestraNativeAudio.lib dist/win64-x64/lib/
-          Copy-Item build-win64-sse2/Release/WorkestraAudioCheck.exe dist/win64-x64/bin/
+          Copy-Item $lib.FullName dist/win64-x64/lib/
+          Copy-Item $exe.FullName dist/win64-x64/bin/
           Copy-Item Source/*.h dist/win64-x64/include/
           Copy-Item CMakeLists.txt dist/win64-x64/
           Compress-Archive -Path dist/win64-x64/* -DestinationPath dist/artifacts/WorkestraNativeAudio-Windows-x64.zip -Force
 
-      - name: Configure & Build Windows x64 (AVX2/FMA)
+      - name: Build, Test & Package Windows x64 (AVX2/FMA)
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_avx2 }}
         shell: pwsh
         run: |
-          cmake -S . -B build-win64-avx2 -G "Visual Studio 17 2022" -A x64 `
-            -DNORD_ENABLE_AVX2=ON `
-            -DNORD_BUILD_TESTS=ON `
-            -DFETCHCONTENT_SOURCE_DIR_STB="$PWD/vendor/stb"
-          cmake --build build-win64-avx2 --config Release --parallel
-          ctest --test-dir build-win64-avx2 -C Release --output-on-failure
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Step([string]$cmd, [string[]]$args) {
+            Write-Host ">> $cmd $($args -join ' ')"
+            & $cmd @args
+            if ($LASTEXITCODE -ne 0) {
+              throw "Command '$cmd' failed with exit code $LASTEXITCODE"
+            }
+          }
 
-      - name: Package Windows x64 AVX2 Artifact
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_avx2 }}
-        shell: pwsh
-        run: |
+          $ninja = Get-Command ninja -ErrorAction SilentlyContinue
+          if ($ninja) {
+            Invoke-Step cmake @("-S", ".", "-B", "build-win64-avx2", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DNORD_ENABLE_AVX2=ON", "-DNORD_BUILD_TESTS=ON")
+            Invoke-Step cmake @("--build", "build-win64-avx2", "--parallel")
+            Invoke-Step ctest @("--test-dir", "build-win64-avx2", "--output-on-failure", "--no-tests=error")
+          } else {
+            Invoke-Step cmake @("-S", ".", "-B", "build-win64-avx2", "-A", "x64", "-DNORD_ENABLE_AVX2=ON", "-DNORD_BUILD_TESTS=ON")
+            Invoke-Step cmake @("--build", "build-win64-avx2", "--config", "Release", "--parallel")
+            Invoke-Step ctest @("--test-dir", "build-win64-avx2", "-C", "Release", "--output-on-failure", "--no-tests=error")
+          }
+
+          $lib = Get-ChildItem -Path build-win64-avx2 -Recurse -Filter "WorkestraNativeAudio.lib" | Select-Object -First 1
+          $exe = Get-ChildItem -Path build-win64-avx2 -Recurse -Filter "WorkestraAudioCheck.exe" | Select-Object -First 1
+          if (-not $lib) { throw "WorkestraNativeAudio.lib (AVX2) was not produced" }
+          if (-not $exe) { throw "WorkestraAudioCheck.exe (AVX2) was not produced" }
+
           New-Item -ItemType Directory -Force -Path dist/win64-x64-avx2/include, dist/win64-x64-avx2/lib, dist/win64-x64-avx2/bin, dist/artifacts | Out-Null
-          Copy-Item build-win64-avx2/Release/WorkestraNativeAudio.lib dist/win64-x64-avx2/lib/
-          Copy-Item build-win64-avx2/Release/WorkestraAudioCheck.exe dist/win64-x64-avx2/bin/
+          Copy-Item $lib.FullName dist/win64-x64-avx2/lib/
+          Copy-Item $exe.FullName dist/win64-x64-avx2/bin/
           Copy-Item Source/*.h dist/win64-x64-avx2/include/
           Copy-Item CMakeLists.txt dist/win64-x64-avx2/
           Compress-Archive -Path dist/win64-x64-avx2/* -DestinationPath dist/artifacts/WorkestraNativeAudio-Windows-x64-AVX2.zip -Force
@@ -147,8 +187,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES="${{ matrix.cmake_archs }}" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
-            -DNORD_BUILD_TESTS=ON \
-            -DFETCHCONTENT_SOURCE_DIR_STB="$PWD/vendor/stb"
+            -DNORD_BUILD_TESTS=ON
           cmake --build build-cmake --parallel
           lipo -info build-cmake/libWorkestraNativeAudio.a
           file build-cmake/WorkestraAudioCheck
@@ -156,7 +195,7 @@ jobs:
       - name: Run Native Audio Self-Test (${{ matrix.label }})
         run: |
           if [ "${{ matrix.run_ctest }}" = "true" ]; then
-            ctest --test-dir build-cmake --output-on-failure
+            ctest --test-dir build-cmake --output-on-failure --no-tests=error
           elif arch -x86_64 /usr/bin/true 2>/dev/null; then
             arch -x86_64 ./build-cmake/WorkestraAudioCheck
           else

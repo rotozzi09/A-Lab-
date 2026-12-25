@@ -1,5 +1,6 @@
 #include "CrossPlatformHost.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
