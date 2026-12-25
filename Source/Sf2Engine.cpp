@@ -6,6 +6,16 @@
 #include <unordered_map>
 #include <cstdlib>
 
+#if defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+#include <xmmintrin.h>
+#define NORD_HAVE_X86_SSE 1
+#endif
+
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <pmmintrin.h>
+#define NORD_HAVE_X86_SSE2_DAZ 1
+#endif
+
 #ifdef NORD_HAS_STB_VORBIS
 extern "C" int stb_vorbis_decode_memory(const unsigned char* mem,
                                         int len,
@@ -15,6 +25,35 @@ extern "C" int stb_vorbis_decode_memory(const unsigned char* mem,
 #endif
 
 namespace nord {
+
+ScopedFlushDenormals::ScopedFlushDenormals() noexcept {
+#if defined(NORD_HAVE_X86_SSE)
+    const unsigned int orig = _mm_getcsr();
+    savedState_ = static_cast<uint64_t>(orig);
+    unsigned int next = orig | 0x8000u; // FTZ (Flush To Zero)
+#if defined(NORD_HAVE_X86_SSE2_DAZ)
+    next |= 0x0040u; // DAZ (Denormals Are Zero)
+#endif
+    _mm_setcsr(next);
+    active_ = true;
+#elif defined(__aarch64__) && !defined(_MSC_VER)
+    uint64_t orig = 0;
+    __asm__ __volatile__("mrs %0, fpcr" : "=r"(orig));
+    savedState_ = orig;
+    const uint64_t next = orig | (1ULL << 24); // FPCR.FZ
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(next));
+    active_ = true;
+#endif
+}
+
+ScopedFlushDenormals::~ScopedFlushDenormals() noexcept {
+    if (!active_) return;
+#if defined(NORD_HAVE_X86_SSE)
+    _mm_setcsr(static_cast<unsigned int>(savedState_));
+#elif defined(__aarch64__) && !defined(_MSC_VER)
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(savedState_));
+#endif
+}
 
 namespace {
 constexpr uint16_t kGenStartAddrsOffset = 0;
@@ -86,6 +125,28 @@ inline float timecentToSec(int tc, float minSec) noexcept {
 inline float absCentToHz(int cents) noexcept {
     const float clamped = static_cast<float>(std::clamp(cents, 1500, 13500));
     return 8.1757989156f * std::pow(2.0f, clamped / 1200.0f);
+}
+
+inline float readPcmNormalized(const int16_t* samples,
+                               const uint8_t* sm24,
+                               bool hasSm24,
+                               uint32_t idx) noexcept {
+    constexpr float kInvI16 = 1.0f / 32768.0f;
+    constexpr float kInvI24 = 1.0f / 8388608.0f;
+    if (hasSm24) {
+        const int32_t v = (static_cast<int32_t>(samples[idx]) << 8) |
+                          static_cast<int32_t>(sm24[idx]);
+        return static_cast<float>(v) * kInvI24;
+    }
+    return static_cast<float>(samples[idx]) * kInvI16;
+}
+
+inline float hermite4(float y0, float y1, float y2, float y3, float t) noexcept {
+    const float c0 = y1;
+    const float c1 = 0.5f * (y2 - y0);
+    const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+    const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * t + c2) * t + c1) * t + c0;
 }
 
 struct Span {
@@ -282,15 +343,30 @@ std::shared_ptr<const Sf2Bank> Sf2Bank::parseFromMemory(const std::string& sourc
                         &pcmOut);
                 }
                 if (frames > 0 && channels > 0 && pcmOut != nullptr) {
-                    const uint32_t newEnd = newStart + static_cast<uint32_t>(frames);
-                    bank->samples_.reserve(bank->samples_.size() + static_cast<size_t>(frames));
-                    for (int f = 0; f < frames; ++f) {
-                        bank->samples_.push_back(static_cast<int16_t>(pcmOut[f * channels]));
+                    const size_t frameCount = static_cast<size_t>(frames);
+                    const uint32_t newEnd = newStart + static_cast<uint32_t>(frameCount);
+                    if (channels >= 2) {
+                        // Preserve stereo Ogg stream in two contiguous slices without shifting shdr indices
+                        const size_t baseSize = bank->samples_.size();
+                        bank->samples_.resize(baseSize + frameCount * 2);
+                        int16_t* dstL = bank->samples_.data() + baseSize;
+                        int16_t* dstR = dstL + frameCount;
+                        for (size_t f = 0; f < frameCount; ++f) {
+                            dstL[f] = static_cast<int16_t>(pcmOut[f * static_cast<size_t>(channels)]);
+                            dstR[f] = static_cast<int16_t>(pcmOut[f * static_cast<size_t>(channels) + 1]);
+                        }
+                        h.sf3DecodedStereo = true;
+                        h.sf3RightStart = static_cast<uint32_t>(baseSize + frameCount);
+                        h.sf3RightEnd = h.sf3RightStart + static_cast<uint32_t>(frameCount);
+                    } else {
+                        const size_t baseSize = bank->samples_.size();
+                        bank->samples_.resize(baseSize + frameCount);
+                        std::memcpy(bank->samples_.data() + baseSize, pcmOut, frameCount * sizeof(int16_t));
                     }
                     std::free(pcmOut);
                     const uint32_t relLs = h.loopStart;
                     const uint32_t relLe = h.loopEnd;
-                    const bool validLoop = relLe > relLs && relLe <= static_cast<uint32_t>(frames);
+                    const bool validLoop = relLe > relLs && relLe <= static_cast<uint32_t>(frameCount);
                     h.start = newStart;
                     h.end = newEnd;
                     h.loopStart = validLoop ? newStart + relLs : newStart;
@@ -573,7 +649,31 @@ std::shared_ptr<const Sf2Bank> Sf2Bank::parseFromMemory(const std::string& sourc
                 z.loopStart = validLoop ? static_cast<uint32_t>(effLoopStart) : z.start;
                 z.loopEnd = validLoop ? static_cast<uint32_t>(effLoopEnd) : z.end;
 
-                preset.zones.push_back(z);
+                if (sh.sf3DecodedStereo && sh.sf3RightEnd > sh.sf3RightStart && sh.sf3RightEnd <= bank->samples_.size()) {
+                    const float basePan = z.pan;
+                    const float leftScale = std::clamp(1.0f - basePan, 0.0f, 1.0f);
+                    const float rightScale = std::clamp(1.0f + basePan, 0.0f, 1.0f);
+
+                    Sf2Zone zl = z;
+                    zl.pan = -1.0f;
+                    zl.sampleType = 4;
+                    zl.attenuationGain *= leftScale;
+
+                    Sf2Zone zr = z;
+                    const uint32_t rDelta = sh.sf3RightStart - sh.start;
+                    zr.start = std::min<uint32_t>(z.start + rDelta, sh.sf3RightEnd);
+                    zr.end = std::min<uint32_t>(z.end + rDelta, sh.sf3RightEnd);
+                    zr.loopStart = validLoop ? std::min<uint32_t>(z.loopStart + rDelta, zr.end) : zr.start;
+                    zr.loopEnd = validLoop ? std::min<uint32_t>(z.loopEnd + rDelta, zr.end) : zr.end;
+                    zr.pan = 1.0f;
+                    zr.sampleType = 2;
+                    zr.attenuationGain *= rightScale;
+
+                    preset.zones.push_back(std::move(zl));
+                    preset.zones.push_back(std::move(zr));
+                } else {
+                    preset.zones.push_back(z);
+                }
             }
         }
 
@@ -602,31 +702,96 @@ const Sf2Preset* Sf2Bank::findPreset(int bank, int preset) const {
 // Sf2VoicePool
 // =============================================================================
 
+void Sf2VoicePool::retireVoiceBank(Sf2Voice& v) noexcept {
+    if (!v.bank) return;
+    const Sf2Bank* raw = v.bank.get();
+    const size_t count = retiredCount_.load(std::memory_order_relaxed);
+    const size_t capped = std::min(count, kRetiredCapacity);
+    // Deduplicate raw pointer so repeated deaths of the same active bank never fill the ring.
+    for (size_t i = 0; i < capped; ++i) {
+        if (retiredBanks_[i].get() == raw) {
+            return;
+        }
+    }
+    if (count < kRetiredCapacity) {
+        retiredBanks_[count] = std::move(v.bank);
+        retiredCount_.store(count + 1, std::memory_order_relaxed);
+    }
+}
+
+void Sf2VoicePool::releaseStealSiblings(const Sf2Voice& stolen) noexcept {
+    if (stolen.pairId == 0) return;
+    for (auto& v : voices_) {
+        if (&v != &stolen && v.active && v.pairId == stolen.pairId &&
+            v.section == stolen.section && v.midiNote == stolen.midiNote) {
+            v.active = false;
+            v.held = false;
+            v.releasing = false;
+            v.envStage = 0;
+            v.envLevel = 0.0f;
+            v.pairId = 0;
+            retireVoiceBank(v);
+        }
+    }
+}
+
+void Sf2VoicePool::reclaimRetiredBanks(std::array<std::shared_ptr<const Sf2Bank>, kRetiredCapacity>& outFreed) {
+    const size_t count = retiredCount_.exchange(0, std::memory_order_relaxed);
+    const size_t capped = std::min(count, kRetiredCapacity);
+    for (size_t i = 0; i < capped; ++i) {
+        outFreed[i] = std::move(retiredBanks_[i]);
+    }
+    // Also clear any deduplicated bank reference still attached to an inactive voice slot.
+    size_t writeIdx = capped;
+    for (auto& v : voices_) {
+        if (!v.active && v.bank) {
+            if (writeIdx < kRetiredCapacity) {
+                outFreed[writeIdx++] = std::move(v.bank);
+            }
+        }
+    }
+}
+
+void Sf2VoicePool::reclaimRetiredBanks() {
+    std::array<std::shared_ptr<const Sf2Bank>, kRetiredCapacity> freed{};
+    reclaimRetiredBanks(freed);
+}
+
 void Sf2VoicePool::reset() {
     for (auto& v : voices_) {
         v.active = false;
         v.held = false;
+        v.releasing = false;
         v.envStage = 0;
         v.envLevel = 0.0f;
-        v.bank.reset();
+        retireVoiceBank(v);
     }
 }
 
-Sf2Voice* Sf2VoicePool::allocateVoice() {
-    for (auto& v : voices_) {
-        if (!v.active)
-            return &v;
-    }
-    Sf2Voice* best = &voices_[0];
+Sf2Voice* Sf2VoicePool::allocateVoice(size_t maxActiveVoices) {
+    const size_t cap = std::clamp<size_t>(maxActiveVoices, 1, kMaxVoices);
+    size_t activeCount = 0;
+    Sf2Voice* freeSlot = nullptr;
+    Sf2Voice* bestSteal = nullptr;
     float minScore = 999.0f;
+
     for (auto& v : voices_) {
+        if (!v.active) {
+            if (!freeSlot) freeSlot = &v;
+            continue;
+        }
+        ++activeCount;
         const float score = v.envLevel + (v.held ? 2.0f : 0.0f) + (v.releasing ? 0.0f : 0.5f);
         if (score < minScore) {
             minScore = score;
-            best = &v;
+            bestSteal = &v;
         }
     }
-    return best;
+
+    if (freeSlot && activeCount < cap) {
+        return freeSlot;
+    }
+    return bestSteal ? bestSteal : (freeSlot ? freeSlot : &voices_[0]);
 }
 
 void Sf2VoicePool::triggerNote(Sf2SectionKind section,
@@ -703,9 +868,18 @@ void Sf2VoicePool::triggerNote(Sf2SectionKind section,
         }
     }
 
+    const uint32_t pairId = (matchedCount > 1) ? (nextPairId_ ? nextPairId_++ : (nextPairId_ = 2, 1u)) : 0u;
+
     for (size_t i = 0; i < matchedCount; ++i) {
         const auto& zone = *matched[i];
-        auto* v = allocateVoice();
+        auto* v = allocateVoice(maxActiveVoices_.load(std::memory_order_relaxed));
+        if (v->active && v->pairId != 0) {
+            // Avoid stealing only one channel of a stereo pair and leaving the sibling orphaned.
+            releaseStealSiblings(*v);
+        }
+        if (v->bank && v->bank.get() != bank.get()) {
+            retireVoiceBank(*v);
+        }
         v->active = true;
         v->held = true;
         v->releasing = false;
@@ -714,6 +888,7 @@ void Sf2VoicePool::triggerNote(Sf2SectionKind section,
         v->bank = bank;
         v->zone = zone;
         v->position = static_cast<double>(zone.start);
+        v->pairId = pairId;
 
         const double semitones =
             static_cast<double>(midiNote - zone.rootKey) * (static_cast<double>(zone.scaleTuning) / 100.0) +
@@ -726,6 +901,7 @@ void Sf2VoicePool::triggerNote(Sf2SectionKind section,
         v->envLevel = 0.0f;
         v->holdElapsedSec = 0.0f;
         v->filterZ = 0.0f;
+        v->lfoPhase = 0.0;
     }
 }
 
@@ -779,7 +955,190 @@ void Sf2VoicePool::stopSection(Sf2SectionKind section) {
             v.releasing = false;
             v.envStage = 0;
             v.envLevel = 0.0f;
-            v.bank.reset();
+            retireVoiceBank(v);
+        }
+    }
+}
+
+void Sf2VoicePool::renderSplit(const Sf2RenderBuses& buses, const Sf2RenderParams& params, int numSamples) {
+    if (numSamples <= 0) return;
+
+    ScopedFlushDenormals ftzGuard;
+    setMaxActiveVoices(params.maxActiveVoices);
+
+    const float sr = static_cast<float>(std::max(8000.0, params.hostSampleRate));
+    const float dt = 1.0f / sr;
+    const double invHostSr = 1.0 / static_cast<double>(sr);
+    constexpr float kTwoPi = 6.28318530718f;
+
+    const float synthFc = 120.0f * std::pow(160.0f, std::clamp(params.synthCutoff, 0.02f, 1.0f));
+    const float pianoFc = 2600.0f + params.pianoBright * 16500.0f;
+
+    for (auto& v : voices_) {
+        if (!v.active || !v.bank) {
+            v.active = false;
+            continue;
+        }
+
+        const auto& samples = v.bank->getSamples();
+        const auto& sm24Vec = v.bank->getSamples24Lsb();
+        const bool hasSm24 = v.bank->has24BitExtension() && sm24Vec.size() >= samples.size();
+        const int16_t* pcmPtr = samples.data();
+        const uint8_t* sm24Ptr = hasSm24 ? sm24Vec.data() : nullptr;
+
+        const auto& z = v.zone;
+        if (z.end <= z.start || z.end > samples.size()) {
+            v.active = false;
+            retireVoiceBank(v);
+            continue;
+        }
+
+        const size_t secIdx = static_cast<size_t>(v.section);
+        const bool isOrgan = (v.section == Sf2SectionKind::Organ);
+        const bool isPiano = (v.section == Sf2SectionKind::PianoA || v.section == Sf2SectionKind::PianoB);
+        const float layerGain = (secIdx < kNumSf2Sections) ? params.sectionGains[secIdx] : 1.0f;
+        const float pitchBendRatio = (secIdx < kNumSf2Sections) ? params.pitchBendRatios[secIdx] : 1.0f;
+        const float modWheel = (secIdx < kNumSf2Sections) ? std::clamp(params.modWheels[secIdx], 0.0f, 1.0f) : 0.0f;
+
+        float* outL = nullptr;
+        float* outR = nullptr;
+        switch (v.section) {
+            case Sf2SectionKind::Organ:    outL = buses.organL;    outR = buses.organR;    break;
+            case Sf2SectionKind::PianoA:   outL = buses.pianoAL;   outR = buses.pianoAR;   break;
+            case Sf2SectionKind::PianoB:   outL = buses.pianoBL;   outR = buses.pianoBR;   break;
+            case Sf2SectionKind::SynthA:   outL = buses.synthAL;   outR = buses.synthAR;   break;
+            case Sf2SectionKind::SynthB:   outL = buses.synthBL;   outR = buses.synthBR;   break;
+            case Sf2SectionKind::SynthC:   outL = buses.synthCL;   outR = buses.synthCR;   break;
+            case Sf2SectionKind::StringsB: outL = buses.stringsBL; outR = buses.stringsBR; break;
+        }
+        if (!outL || !outR)
+            continue;
+
+        const float atkSec = (isPiano || isOrgan) ? z.attackSec : std::max(z.attackSec, 0.002f + params.synthAttack * 0.9f);
+        const float relSec = isOrgan
+            ? std::max(z.releaseSec, 0.045f)
+            : (isPiano
+                ? std::max(z.releaseSec, params.pianoSoftRelease ? 0.55f : 0.18f)
+                : std::max(z.releaseSec, 0.03f + params.synthRelease * 1.4f));
+
+        const float atkStep = dt / std::max(0.002f, atkSec);
+        const float decStep = dt / std::max(0.005f, z.decaySec);
+        const float relStep = dt / std::max(0.012f, relSec);
+
+        const float panAngle = (std::clamp(z.pan, -1.0f, 1.0f) + 1.0f) * 0.78539816f;
+        const float panL = std::cos(panAngle);
+        const float panR = std::sin(panAngle);
+
+        const float effFc = isOrgan
+            ? z.filterFcHz
+            : std::min(z.filterFcHz, isPiano ? pianoFc : synthFc);
+        const bool applyLp = (effFc < sr * 0.42f);
+        const float lpCoeff = applyLp ? std::clamp(kTwoPi * effFc * dt / (1.0f + kTwoPi * effFc * dt), 0.01f, 0.99f) : 1.0f;
+
+        const double baseStep = v.stepBase * invHostSr * static_cast<double>(pitchBendRatio);
+        const bool applyVibrato = (modWheel > 0.005f);
+        constexpr double kVibFreqHz = 5.5;
+        const double lfoInc = kVibFreqHz * invHostSr;
+        const double vibDepthRatio = static_cast<double>(modWheel) * 0.0175; // ~30 cents max
+        const uint32_t maxIdx = z.end - 1;
+        const uint32_t loopLen = (z.loopEnd > z.loopStart) ? (z.loopEnd - z.loopStart) : 0;
+        const double loopEndD = static_cast<double>(z.loopEnd);
+        const double loopLenD = static_cast<double>(loopLen);
+        const bool loopAllowed = (loopLen > 0) && (z.sampleModes == 1 || z.sampleModes == 3);
+        const float gainScale = v.velocityGain * layerGain * 0.65f;
+        const bool useHermite = params.useHermiteInterpolation;
+
+        for (int s = 0; s < numSamples; ++s) {
+            if (v.envStage == 1) {
+                v.envLevel += atkStep;
+                if (v.envLevel >= 1.0f) {
+                    v.envLevel = 1.0f;
+                    v.envStage = (z.holdSec > 0.001f) ? 2 : 3;
+                }
+            } else if (v.envStage == 2) {
+                v.holdElapsedSec += dt;
+                if (v.holdElapsedSec >= z.holdSec)
+                    v.envStage = 3;
+            } else if (v.envStage == 3) {
+                v.envLevel -= (1.0f - z.sustainLevel) * decStep;
+                if (v.envLevel <= z.sustainLevel) {
+                    v.envLevel = z.sustainLevel;
+                    v.envStage = 4;
+                }
+            } else if (v.envStage == 5) {
+                v.envLevel -= relStep;
+                if (v.envLevel <= 0.0004f) {
+                    v.envLevel = 0.0f;
+                    v.active = false;
+                    retireVoiceBank(v);
+                    break;
+                }
+            }
+
+            const bool loopActive = loopAllowed && (z.sampleModes == 1 || !v.releasing);
+            if (v.position >= static_cast<double>(maxIdx)) {
+                if (loopActive) {
+                    while (v.position >= loopEndD)
+                        v.position -= loopLenD;
+                } else {
+                    v.active = false;
+                    retireVoiceBank(v);
+                    break;
+                }
+            }
+
+            const uint32_t idx1 = static_cast<uint32_t>(v.position);
+            uint32_t idx2 = idx1 + 1;
+            if (loopActive && idx2 >= z.loopEnd) {
+                idx2 = z.loopStart;
+            } else if (idx2 > maxIdx) {
+                idx2 = maxIdx;
+            }
+
+            const float frac = static_cast<float>(v.position - static_cast<double>(idx1));
+            float sampleVal = 0.0f;
+
+            if (useHermite) {
+                uint32_t idx0 = (idx1 > z.start) ? (idx1 - 1) : (loopActive ? (z.loopEnd - 1) : z.start);
+                uint32_t idx3 = idx2 + 1;
+                if (loopActive && idx3 >= z.loopEnd) {
+                    idx3 = z.loopStart;
+                } else if (idx3 > maxIdx) {
+                    idx3 = maxIdx;
+                }
+                const float y0 = readPcmNormalized(pcmPtr, sm24Ptr, hasSm24, idx0);
+                const float y1 = readPcmNormalized(pcmPtr, sm24Ptr, hasSm24, idx1);
+                const float y2 = readPcmNormalized(pcmPtr, sm24Ptr, hasSm24, idx2);
+                const float y3 = readPcmNormalized(pcmPtr, sm24Ptr, hasSm24, idx3);
+                sampleVal = hermite4(y0, y1, y2, y3, frac);
+            } else {
+                const float s1 = readPcmNormalized(pcmPtr, sm24Ptr, hasSm24, idx1);
+                const float s2 = readPcmNormalized(pcmPtr, sm24Ptr, hasSm24, idx2);
+                sampleVal = s1 + (s2 - s1) * frac;
+            }
+
+            if (applyLp) {
+                v.filterZ += lpCoeff * (sampleVal - v.filterZ);
+                sampleVal = v.filterZ;
+            }
+
+            const float amp = sampleVal * v.envLevel * gainScale;
+            outL[s] += amp * panL;
+            outR[s] += amp * panR;
+
+            double step = baseStep;
+            if (applyVibrato) {
+                v.lfoPhase += lfoInc;
+                if (v.lfoPhase >= 1.0) v.lfoPhase -= 1.0;
+                // Smooth triangle LFO (-1..+1) — zero trig calls per sample
+                const double tri = (v.lfoPhase < 0.5) ? (4.0 * v.lfoPhase - 1.0) : (3.0 - 4.0 * v.lfoPhase);
+                step = baseStep * (1.0 + tri * vibDepthRatio);
+            }
+            v.position += step;
+            if (loopActive && v.position >= loopEndD) {
+                while (v.position >= loopEndD)
+                    v.position -= loopLenD;
+            }
         }
     }
 }
@@ -804,139 +1163,32 @@ void Sf2VoicePool::render(float* organOutL,
                           float synthCutoff,
                           float synthAttack,
                           float synthRelease) {
-    const float sr = static_cast<float>(std::max(8000.0, hostSampleRate));
-    const float dt = 1.0f / sr;
-    const double invHostSr = 1.0 / static_cast<double>(sr);
-    constexpr float kTwoPi = 6.28318530718f;
-    constexpr float kInvI16 = 1.0f / 32768.0f;
+    Sf2RenderBuses buses;
+    buses.organL = organOutL;
+    buses.organR = organOutR;
+    buses.pianoAL = pianoOutL;
+    buses.pianoAR = pianoOutR;
+    buses.pianoBL = pianoOutL;
+    buses.pianoBR = pianoOutR;
+    buses.synthAL = synthOutL;
+    buses.synthAR = synthOutR;
+    buses.synthBL = synthOutL;
+    buses.synthBR = synthOutR;
+    buses.synthCL = synthOutL;
+    buses.synthCR = synthOutR;
+    buses.stringsBL = synthOutL;
+    buses.stringsBR = synthOutR;
 
-    for (auto& v : voices_) {
-        if (!v.active || !v.bank) {
-            v.active = false;
-            continue;
-        }
-
-        const auto& samples = v.bank->getSamples();
-        const auto& z = v.zone;
-        if (z.end <= z.start || z.end > samples.size()) {
-            v.active = false;
-            continue;
-        }
-
-        const bool isOrgan = (v.section == Sf2SectionKind::Organ);
-        const bool isPiano = (v.section == Sf2SectionKind::PianoA || v.section == Sf2SectionKind::PianoB);
-        float layerGain = 1.0f;
-        switch (v.section) {
-            case Sf2SectionKind::PianoA: layerGain = pianoLevelA; break;
-            case Sf2SectionKind::PianoB: layerGain = pianoLevelB; break;
-            case Sf2SectionKind::SynthA: layerGain = synthLevelA; break;
-            case Sf2SectionKind::SynthB: layerGain = synthLevelB; break;
-            case Sf2SectionKind::SynthC: layerGain = synthLevelC; break;
-            case Sf2SectionKind::Organ:  layerGain = organLevel;  break;
-        }
-
-        float* outL = isOrgan ? organOutL : (isPiano ? pianoOutL : synthOutL);
-        float* outR = isOrgan ? organOutR : (isPiano ? pianoOutR : synthOutR);
-        if (!outL || !outR)
-            continue;
-
-        const float atkSec = (isPiano || isOrgan) ? z.attackSec : std::max(z.attackSec, 0.002f + synthAttack * 0.9f);
-        const float relSec = isOrgan
-            ? std::max(z.releaseSec, 0.045f)
-            : (isPiano
-                ? std::max(z.releaseSec, pianoSoftRelease ? 0.55f : 0.18f)
-                : std::max(z.releaseSec, 0.03f + synthRelease * 1.4f));
-
-        const float atkStep = dt / std::max(0.002f, atkSec);
-        const float decStep = dt / std::max(0.005f, z.decaySec);
-        const float relStep = dt / std::max(0.012f, relSec);
-
-        const float panAngle = (std::clamp(z.pan, -1.0f, 1.0f) + 1.0f) * 0.78539816f;
-        const float panL = std::cos(panAngle);
-        const float panR = std::sin(panAngle);
-
-        const float effFc = isOrgan
-            ? z.filterFcHz
-            : std::min(z.filterFcHz, isPiano
-                ? (2600.0f + pianoBright * 16500.0f)
-                : (120.0f * std::pow(160.0f, std::clamp(synthCutoff, 0.02f, 1.0f))));
-        const bool applyLp = (effFc < sr * 0.42f);
-        const float lpCoeff = applyLp ? std::clamp(kTwoPi * effFc * dt / (1.0f + kTwoPi * effFc * dt), 0.01f, 0.99f) : 1.0f;
-
-        const double step = v.stepBase * invHostSr * static_cast<double>(pitchBendRatio);
-        const uint32_t maxIdx = z.end - 1;
-        const uint32_t loopLen = (z.loopEnd > z.loopStart) ? (z.loopEnd - z.loopStart) : 0;
-        const float gainScale = v.velocityGain * layerGain * 0.65f;
-
-        for (int s = 0; s < numSamples; ++s) {
-            if (v.envStage == 1) {
-                v.envLevel += atkStep;
-                if (v.envLevel >= 1.0f) {
-                    v.envLevel = 1.0f;
-                    v.envStage = (z.holdSec > 0.001f) ? 2 : 3;
-                }
-            } else if (v.envStage == 2) {
-                v.holdElapsedSec += dt;
-                if (v.holdElapsedSec >= z.holdSec)
-                    v.envStage = 3;
-            } else if (v.envStage == 3) {
-                v.envLevel -= (1.0f - z.sustainLevel) * decStep;
-                if (v.envLevel <= z.sustainLevel) {
-                    v.envLevel = z.sustainLevel;
-                    v.envStage = 4;
-                }
-            } else if (v.envStage == 5) {
-                v.envLevel -= relStep;
-                if (v.envLevel <= 0.0004f) {
-                    v.envLevel = 0.0f;
-                    v.active = false;
-                    v.bank.reset();
-                    break;
-                }
-            }
-
-            if (v.position >= static_cast<double>(maxIdx)) {
-                if (loopLen > 0 && (z.sampleModes == 1 || (z.sampleModes == 3 && !v.releasing))) {
-                    while (v.position >= static_cast<double>(z.loopEnd))
-                        v.position -= static_cast<double>(loopLen);
-                } else {
-                    v.active = false;
-                    v.bank.reset();
-                    break;
-                }
-            }
-
-            const uint32_t idx0 = static_cast<uint32_t>(v.position);
-            uint32_t idx1 = idx0 + 1;
-            if (loopLen > 0 && (z.sampleModes == 1 || (z.sampleModes == 3 && !v.releasing)) && idx1 >= z.loopEnd) {
-                idx1 = z.loopStart;
-            } else if (idx1 > maxIdx) {
-                idx1 = maxIdx;
-            }
-
-            const float frac = static_cast<float>(v.position - static_cast<double>(idx0));
-            const float s0 = static_cast<float>(samples[idx0]) * kInvI16;
-            const float s1 = static_cast<float>(samples[idx1]) * kInvI16;
-            float sampleVal = s0 + (s1 - s0) * frac;
-
-            if (applyLp) {
-                v.filterZ += lpCoeff * (sampleVal - v.filterZ);
-                sampleVal = v.filterZ;
-            }
-
-            const float amp = sampleVal * v.envLevel * gainScale;
-            outL[s] += amp * panL;
-            outR[s] += amp * panR;
-
-            v.position += step;
-            if (loopLen > 0 && (z.sampleModes == 1 || (z.sampleModes == 3 && !v.releasing))) {
-                if (v.position >= static_cast<double>(z.loopEnd)) {
-                    v.position = static_cast<double>(z.loopStart) +
-                        std::fmod(v.position - static_cast<double>(z.loopStart), static_cast<double>(loopLen));
-                }
-            }
-        }
-    }
+    Sf2RenderParams params;
+    params.hostSampleRate = hostSampleRate;
+    params.sectionGains = { organLevel, pianoLevelA, pianoLevelB, synthLevelA, synthLevelB, synthLevelC, synthLevelC };
+    params.pitchBendRatios = { pitchBendRatio, pitchBendRatio, pitchBendRatio, pitchBendRatio, pitchBendRatio, pitchBendRatio, pitchBendRatio };
+    params.pianoBright = pianoBright;
+    params.pianoSoftRelease = pianoSoftRelease;
+    params.synthCutoff = synthCutoff;
+    params.synthAttack = synthAttack;
+    params.synthRelease = synthRelease;
+    renderSplit(buses, params, numSamples);
 }
 
 } // namespace nord

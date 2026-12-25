@@ -242,6 +242,7 @@ const layerState = {
 
 export const layers = {
   get: (section, layer) => ({ ...layerState[section][layer] }),
+  isOn: (section, layer) => Boolean(layerState[section]?.[layer]?.on),
   set(section, layer, patch) {
     const l = layerState[section]?.[layer];
     if (!l) return;

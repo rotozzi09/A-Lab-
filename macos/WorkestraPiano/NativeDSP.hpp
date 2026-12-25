@@ -62,7 +62,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)nativeBankNoteOffSlot:(NSString *)slot note:(int)note;
 - (void)nativeBankSustainSlot:(NSString *)slot down:(BOOL)down;
 - (void)nativeBankBendSlot:(NSString *)slot semitones:(double)semis;
+- (void)nativeBankModSlot:(NSString *)slot value:(double)value;
 - (void)nativeBankAllOffSlot:(NSString *)slot;
+- (void)reclaimRetiredNativeBanks;
 
 // Routing & channel mask (real-time safe)
 - (void)setDspRoute:(NSString *)instrument leftChannel:(int)chL rightChannel:(int)chR mono:(BOOL)mono muted:(BOOL)muted;

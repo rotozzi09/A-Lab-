@@ -2069,13 +2069,13 @@ final class AudioMidiEngine {
     }
 
     private func setModWheel(section: String, layer: String, value: Double) {
-        let ccVal = UInt8(max(0, min(127, Int((value * 127.0).rounded()))))
+        let slotKey = "\(section):\(layer)"
         switch section {
         case "synth":
-            if layer == "A" { synthSamplerA.sendController(1, withValue: ccVal, onChannel: 0) }
+            if layer == "A" { dsp.nativeBankModSlot(slotKey, value: value) }
             dsp.synthMod(layer == "B" ? 1 : 0, value: value)
         case "piano", "strings":
-            samplerNode(section: section, layer: layer)?.sendController(1, withValue: ccVal, onChannel: 0)
+            dsp.nativeBankModSlot(slotKey, value: value)
         default:
             break
         }
@@ -2420,10 +2420,13 @@ final class AudioMidiEngine {
             ]
         }
 
-        if !engine.isRunning { _ = ensureAudioEngineRunning() }
+        audioQueue.sync {
+            if !engine.isRunning { _ = ensureAudioEngineRunning() }
+        }
 
         let key = "\(section):\(layer)"
         let nativeResult = dsp.loadNativeBankSyncFromPath(resolvedURL.path, slot: key, bank: Int32(bank), preset: Int32(preset))
+        dsp.reclaimRetiredNativeBanks()
         let status = nativeResult["status"] as? String ?? "failed"
         if status != "loaded" {
             let reason = nativeResult["error"] as? String ?? "Formato não suportado ou arquivo inválido."
@@ -2434,13 +2437,15 @@ final class AudioMidiEngine {
             ]
         }
 
-        var st = samplerStates[key] ?? LoadedSamplerState()
-        st.url = resolvedURL
-        st.bank = (nativeResult["bank"] as? NSNumber)?.intValue ?? bank
-        st.preset = (nativeResult["preset"] as? NSNumber)?.intValue ?? preset
-        st.active = true
-        samplerStates[key] = st
-        updateSectionGains()
+        audioQueue.sync {
+            var st = samplerStates[key] ?? LoadedSamplerState()
+            st.url = resolvedURL
+            st.bank = (nativeResult["bank"] as? NSNumber)?.intValue ?? bank
+            st.preset = (nativeResult["preset"] as? NSNumber)?.intValue ?? preset
+            st.active = true
+            samplerStates[key] = st
+            updateSectionGains()
+        }
 
         return nativeResult
     }
@@ -2596,17 +2601,15 @@ final class AudioMidiEngine {
                 end: (payload["end"] as? NSNumber)?.intValue ?? -1
             )
         case "loadSound":
-            return try audioQueue.sync {
-                return try loadSoundFont(
-                    section: payload["section"] as? String ?? "piano",
-                    layer: payload["layer"] as? String ?? "A",
-                    name: payload["name"] as? String ?? "sound.sf2",
-                    path: payload["path"] as? String,
-                    base64: payload["base64"] as? String,
-                    bank: (payload["bank"] as? NSNumber)?.intValue ?? 0,
-                    preset: (payload["preset"] as? NSNumber)?.intValue ?? 0
-                )
-            }
+            return try loadSoundFont(
+                section: payload["section"] as? String ?? "piano",
+                layer: payload["layer"] as? String ?? "A",
+                name: payload["name"] as? String ?? "sound.sf2",
+                path: payload["path"] as? String,
+                base64: payload["base64"] as? String,
+                bank: (payload["bank"] as? NSNumber)?.intValue ?? 0,
+                preset: (payload["preset"] as? NSNumber)?.intValue ?? 0
+            )
         default:
             handleFireAndForget(type: type, payload: payload)
             return [:]
@@ -2682,6 +2685,7 @@ final class AudioMidiEngine {
                 let layer = payload["layer"] as? String ?? "A"
                 self.allNotesOff(section: sec, layer: layer)
                 self.dsp.unloadNativeBankSlot("\(sec):\(layer)")
+                self.dsp.reclaimRetiredNativeBanks()
                 var st = self.samplerStates["\(sec):\(layer)"] ?? LoadedSamplerState()
                 st.url = nil
                 self.samplerStates["\(sec):\(layer)"] = st
@@ -2776,6 +2780,7 @@ final class AudioMidiEngine {
 
             case "allOff":
                 self.allNotesOff(section: payload["section"] as? String ?? "piano", layer: payload["layer"] as? String)
+                self.dsp.reclaimRetiredNativeBanks()
 
             case "synthParam":
                 let layerStr = payload["layer"] as? String ?? "A"

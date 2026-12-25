@@ -666,7 +666,7 @@ function noteOn(key, rawVel) {
   for (const s of SECTIONS) {
     if (!state.on[s]) continue;
     for (const L of LAYERS) {
-      if (!layers.get(s, L).on) continue;
+      if (!layers.isOn(s, L)) continue;
       const n = layers.target(s, L, key, key + state.transpose + state.oct[s] * 12);
       if (n == null || n < 0 || n > 127) continue;
       sent.push({ s, L, n });

@@ -139,8 +139,11 @@ static int sectionIndexFromSlot(NSString *slot) {
     if ([slot isEqualToString:@"piano:B"]) return static_cast<int>(nord::Sf2SectionKind::PianoB);
     if ([slot isEqualToString:@"synth:A"]) return static_cast<int>(nord::Sf2SectionKind::SynthA);
     if ([slot isEqualToString:@"synth:B"]) return static_cast<int>(nord::Sf2SectionKind::SynthB);
-    if ([slot isEqualToString:@"strings:A"] || [slot isEqualToString:@"strings:B"] || [slot isEqualToString:@"synth:C"]) {
+    if ([slot isEqualToString:@"strings:A"] || [slot isEqualToString:@"synth:C"]) {
         return static_cast<int>(nord::Sf2SectionKind::SynthC);
+    }
+    if ([slot isEqualToString:@"strings:B"]) {
+        return static_cast<int>(nord::Sf2SectionKind::StringsB);
     }
     return static_cast<int>(nord::Sf2SectionKind::PianoA);
 }
@@ -151,6 +154,7 @@ struct NativeBankSlot {
     int presetNum = 0;
     bool sustainDown = false;
     float bendSemis = 0.0f;
+    float modWheel = 0.0f;
 };
 
 static NSDictionary<NSString *, id> *loadResultToDict(const nord::NativeLoadResult& res, int bankNum, int presetNum) {
@@ -1086,19 +1090,24 @@ struct ContinuousPadEngine {
                     }
 
                     double pos = sl.audioPos;
-                    if (pos >= lenD) pos = std::fmod(pos, lenD);
-                    const size_t i0 = static_cast<size_t>(pos) % total;
-                    const size_t i1 = (i0 + 1) % total;
-                    const float frac = static_cast<float>(pos - std::floor(pos));
+                    while (pos >= lenD) pos -= lenD;
+                    if (pos < 0.0) pos = 0.0;
+                    size_t i0 = static_cast<size_t>(pos);
+                    if (i0 >= total) i0 = 0;
+                    size_t i1 = i0 + 1;
+                    if (i1 >= total) i1 = 0;
+                    const float frac = static_cast<float>(pos - static_cast<double>(i0));
                     float smpL = customL[i0] + (customL[i1] - customL[i0]) * frac;
                     float smpR = customR[i0] + (customR[i1] - customR[i0]) * frac;
 
                     if (xfade > 0 && pos >= xfadeStart) {
                         const float t = clampf(static_cast<float>((pos - xfadeStart) / static_cast<double>(xfade)), 0.0f, 1.0f);
                         const double headPos = pos - xfadeStart;
-                        const size_t h0 = static_cast<size_t>(headPos) % total;
-                        const size_t h1 = (h0 + 1) % total;
-                        const float hFrac = static_cast<float>(headPos - std::floor(headPos));
+                        size_t h0 = static_cast<size_t>(headPos);
+                        if (h0 >= total) h0 = 0;
+                        size_t h1 = h0 + 1;
+                        if (h1 >= total) h1 = 0;
+                        const float hFrac = static_cast<float>(headPos - static_cast<double>(h0));
                         const float headL = customL[h0] + (customL[h1] - customL[h0]) * hFrac;
                         const float headR = customR[h0] + (customR[h1] - customR[h0]) * hFrac;
                         smpL = smpL * (1.0f - t) + headL * t;
@@ -1106,7 +1115,7 @@ struct ContinuousPadEngine {
                     }
 
                     sl.audioPos = pos + step;
-                    if (sl.audioPos >= lenD) sl.audioPos -= lenD;
+                    while (sl.audioPos >= lenD) sl.audioPos -= lenD;
 
                     const float e = sl.env * sl.env * (3.0f - 2.0f * sl.env);
                     const float gain = e * 0.85f;
@@ -1393,7 +1402,7 @@ struct DspBusRoute {
     uint64_t _lastCpuUs;
     nord::NativeBankLoader _bankLoader;
     nord::Sf2VoicePool _sf2Pool;
-    std::array<NativeBankSlot, 6> _bankSlots;
+    std::array<NativeBankSlot, nord::kNumSf2Sections> _bankSlots;
     float _pianoSectionLevel;
     float _stringsSectionLevel;
     float _pianoLayerLevelA;
@@ -1407,10 +1416,18 @@ struct DspBusRoute {
     DspBusRoute _routeStrings;
     std::vector<float> _bufSf2OrganL;
     std::vector<float> _bufSf2OrganR;
-    std::vector<float> _bufSf2PianoL;
-    std::vector<float> _bufSf2PianoR;
-    std::vector<float> _bufSf2SynthL;
-    std::vector<float> _bufSf2SynthR;
+    std::vector<float> _bufSf2PianoAL;
+    std::vector<float> _bufSf2PianoAR;
+    std::vector<float> _bufSf2PianoBL;
+    std::vector<float> _bufSf2PianoBR;
+    std::vector<float> _bufSf2SynthAL;
+    std::vector<float> _bufSf2SynthAR;
+    std::vector<float> _bufSf2SynthBL;
+    std::vector<float> _bufSf2SynthBR;
+    std::vector<float> _bufSf2StringsL;
+    std::vector<float> _bufSf2StringsR;
+    std::vector<float> _bufSf2StringsBL;
+    std::vector<float> _bufSf2StringsBR;
 }
 
 - (instancetype)initWithSampleRate:(double)sampleRate {
@@ -1466,11 +1483,20 @@ struct DspBusRoute {
         _stringsLayerLevelB = 1.0f;
         _bufSf2OrganL.assign(kMaxScratch, 0.0f);
         _bufSf2OrganR.assign(kMaxScratch, 0.0f);
-        _bufSf2PianoL.assign(kMaxScratch, 0.0f);
-        _bufSf2PianoR.assign(kMaxScratch, 0.0f);
-        _bufSf2SynthL.assign(kMaxScratch, 0.0f);
-        _bufSf2SynthR.assign(kMaxScratch, 0.0f);
+        _bufSf2PianoAL.assign(kMaxScratch, 0.0f);
+        _bufSf2PianoAR.assign(kMaxScratch, 0.0f);
+        _bufSf2PianoBL.assign(kMaxScratch, 0.0f);
+        _bufSf2PianoBR.assign(kMaxScratch, 0.0f);
+        _bufSf2SynthAL.assign(kMaxScratch, 0.0f);
+        _bufSf2SynthAR.assign(kMaxScratch, 0.0f);
+        _bufSf2SynthBL.assign(kMaxScratch, 0.0f);
+        _bufSf2SynthBR.assign(kMaxScratch, 0.0f);
+        _bufSf2StringsL.assign(kMaxScratch, 0.0f);
+        _bufSf2StringsR.assign(kMaxScratch, 0.0f);
+        _bufSf2StringsBL.assign(kMaxScratch, 0.0f);
+        _bufSf2StringsBR.assign(kMaxScratch, 0.0f);
         _sf2Pool.reset();
+        _sf2Pool.setMaxActiveVoices(80);
         _bankLoader.setAudioFileDecoder(decodeAudioFileWithCoreAudio);
     }
     return self;
@@ -1487,6 +1513,7 @@ struct DspBusRoute {
     os_unfair_lock_lock(&_lock);
     _studioMode = (studio == YES);
     _organ.recomputeAllGains(_studioMode);
+    _sf2Pool.setMaxActiveVoices(_studioMode ? 128 : 80);
     os_unfair_lock_unlock(&_lock);
 }
 
@@ -1688,8 +1715,8 @@ struct DspBusRoute {
     // oldL / oldR freed outside _lock
 }
 
-- (void)applyLoadedBank:(const nord::NativeLoadResult&)res slotIndex:(int)idx bank:(int)bankNum preset:(int)presetNum {
-    if (res.status != nord::NativeLoadStatus::Loaded || !res.bank || idx < 0 || idx >= 6) return;
+- (void)applyLoadedBank:(const nord::NativeLoadResult&)res slotIndex:(int)idx bank:(int)bankNum preset:(int)presetNum outBank:(int *)outBank outPreset:(int *)outPreset {
+    if (res.status != nord::NativeLoadStatus::Loaded || !res.bank || idx < 0 || idx >= static_cast<int>(nord::kNumSf2Sections)) return;
     int chosenBank = bankNum;
     int chosenPreset = presetNum;
     if (!res.bank->findPreset(chosenBank, chosenPreset) && !res.presets.empty()) {
@@ -1697,14 +1724,18 @@ struct DspBusRoute {
         chosenPreset = res.presets.front().preset;
     }
     std::shared_ptr<const nord::Sf2Bank> oldBank;
+    std::array<std::shared_ptr<const nord::Sf2Bank>, nord::Sf2VoicePool::kRetiredCapacity> freed{};
     os_unfair_lock_lock(&_lock);
     oldBank = std::move(_bankSlots[idx].bank);
     _bankSlots[idx].bank = res.bank;
     _bankSlots[idx].bankNum = chosenBank;
     _bankSlots[idx].presetNum = chosenPreset;
     _sf2Pool.stopSection(static_cast<nord::Sf2SectionKind>(idx));
+    _sf2Pool.reclaimRetiredBanks(freed);
+    if (outBank) *outBank = _bankSlots[idx].bankNum;
+    if (outPreset) *outPreset = _bankSlots[idx].presetNum;
     os_unfair_lock_unlock(&_lock);
-    // oldBank released outside real-time lock
+    // oldBank & freed released outside real-time lock
 }
 
 - (NSDictionary<NSString *, id> *)loadNativeBankSyncFromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset {
@@ -1712,9 +1743,9 @@ struct DspBusRoute {
     const nord::NativeLoadResult res = _bankLoader.loadFromPath(stdPath);
     const int idx = sectionIndexFromSlot(slot);
     if (res.status == nord::NativeLoadStatus::Loaded && res.bank) {
-        [self applyLoadedBank:res slotIndex:idx bank:bank preset:preset];
-        const int chosenB = _bankSlots[idx].bankNum;
-        const int chosenP = _bankSlots[idx].presetNum;
+        int chosenB = bank;
+        int chosenP = preset;
+        [self applyLoadedBank:res slotIndex:idx bank:bank preset:preset outBank:&chosenB outPreset:&chosenP];
         return loadResultToDict(res, chosenB, chosenP);
     }
     return loadResultToDict(res, bank, preset);
@@ -1730,9 +1761,7 @@ struct DspBusRoute {
         int chosenB = bank;
         int chosenP = preset;
         if (res.status == nord::NativeLoadStatus::Loaded && res.bank) {
-            [strongSelf applyLoadedBank:res slotIndex:idx bank:bank preset:preset];
-            chosenB = strongSelf->_bankSlots[idx].bankNum;
-            chosenP = strongSelf->_bankSlots[idx].presetNum;
+            [strongSelf applyLoadedBank:res slotIndex:idx bank:bank preset:preset outBank:&chosenB outPreset:&chosenP];
         }
         NSDictionary<NSString *, id> *dict = loadResultToDict(res, chosenB, chosenP);
         if (completion) {
@@ -1744,13 +1773,16 @@ struct DspBusRoute {
 - (void)unloadNativeBankSlot:(NSString *)slot {
     const int idx = sectionIndexFromSlot(slot);
     std::shared_ptr<const nord::Sf2Bank> oldBank;
+    std::array<std::shared_ptr<const nord::Sf2Bank>, nord::Sf2VoicePool::kRetiredCapacity> freed{};
     os_unfair_lock_lock(&_lock);
     _sf2Pool.stopSection(static_cast<nord::Sf2SectionKind>(idx));
     oldBank = std::move(_bankSlots[idx].bank);
     _bankSlots[idx].bankNum = 0;
     _bankSlots[idx].presetNum = 0;
     _bankSlots[idx].sustainDown = false;
+    _sf2Pool.reclaimRetiredBanks(freed);
     os_unfair_lock_unlock(&_lock);
+    // oldBank & freed destroyed outside _lock
 }
 
 - (BOOL)hasNativeBankSlot:(NSString *)slot {
@@ -1824,11 +1856,29 @@ struct DspBusRoute {
     os_unfair_lock_unlock(&_lock);
 }
 
+- (void)nativeBankModSlot:(NSString *)slot value:(double)value {
+    const int idx = sectionIndexFromSlot(slot);
+    const float mod = clampf(static_cast<float>(value), 0.0f, 1.0f);
+    os_unfair_lock_lock(&_lock);
+    _bankSlots[idx].modWheel = mod;
+    os_unfair_lock_unlock(&_lock);
+}
+
 - (void)nativeBankAllOffSlot:(NSString *)slot {
     const int idx = sectionIndexFromSlot(slot);
+    std::array<std::shared_ptr<const nord::Sf2Bank>, nord::Sf2VoicePool::kRetiredCapacity> freed{};
     os_unfair_lock_lock(&_lock);
     _bankSlots[idx].sustainDown = false;
     _sf2Pool.stopSection(static_cast<nord::Sf2SectionKind>(idx));
+    _sf2Pool.reclaimRetiredBanks(freed);
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (void)reclaimRetiredNativeBanks {
+    if (!_sf2Pool.hasRetiredBanks()) return;
+    std::array<std::shared_ptr<const nord::Sf2Bank>, nord::Sf2VoicePool::kRetiredCapacity> freed{};
+    os_unfair_lock_lock(&_lock);
+    _sf2Pool.reclaimRetiredBanks(freed);
     os_unfair_lock_unlock(&_lock);
 }
 
@@ -1904,6 +1954,7 @@ static inline void mixBusToABL(AudioBufferList *abl,
 }
 
 - (void)renderAudioBufferList:(AudioBufferList *)abl frameCount:(int)frames sampleRate:(double)sampleRate {
+    nord::ScopedFlushDenormals ftzGuard;
     const uint64_t tStart = mach_absolute_time();
     const int bufCount = static_cast<int>(abl->mNumberBuffers);
     const int nFrames = std::max(0, std::min(frames, static_cast<int>(_bufSynthAL.size())));
@@ -1933,10 +1984,18 @@ static inline void mixBusToABL(AudioBufferList *abl,
     std::memset(_bufChimeR.data(), 0, bytes);
     std::memset(_bufSf2OrganL.data(), 0, bytes);
     std::memset(_bufSf2OrganR.data(), 0, bytes);
-    std::memset(_bufSf2PianoL.data(), 0, bytes);
-    std::memset(_bufSf2PianoR.data(), 0, bytes);
-    std::memset(_bufSf2SynthL.data(), 0, bytes);
-    std::memset(_bufSf2SynthR.data(), 0, bytes);
+    std::memset(_bufSf2PianoAL.data(), 0, bytes);
+    std::memset(_bufSf2PianoAR.data(), 0, bytes);
+    std::memset(_bufSf2PianoBL.data(), 0, bytes);
+    std::memset(_bufSf2PianoBR.data(), 0, bytes);
+    std::memset(_bufSf2SynthAL.data(), 0, bytes);
+    std::memset(_bufSf2SynthAR.data(), 0, bytes);
+    std::memset(_bufSf2SynthBL.data(), 0, bytes);
+    std::memset(_bufSf2SynthBR.data(), 0, bytes);
+    std::memset(_bufSf2StringsL.data(), 0, bytes);
+    std::memset(_bufSf2StringsR.data(), 0, bytes);
+    std::memset(_bufSf2StringsBL.data(), 0, bytes);
+    std::memset(_bufSf2StringsBR.data(), 0, bytes);
 
     const double sr = sampleRate > 0 ? sampleRate : _sampleRate;
     const DspBusRoute rOrg = _routeOrgan;
@@ -1944,6 +2003,7 @@ static inline void mixBusToABL(AudioBufferList *abl,
     const DspBusRoute rSynA = _routeSynthA;
     const DspBusRoute rSynB = _routeSynthB;
     const DspBusRoute rPnoA = _routePianoA;
+    const DspBusRoute rPnoB = _routePianoB;
     const DspBusRoute rStr = _routeStrings;
     const uint32_t mask = _outputChannelMask;
 
@@ -1952,19 +2012,48 @@ static inline void mixBusToABL(AudioBufferList *abl,
     _synthA.render(_bufSynthAL.data(), _bufSynthAR.data(), nFrames, sr, _synthSectionLevel, _studioMode);
     _synthB.render(_bufSynthBL.data(), _bufSynthBR.data(), nFrames, sr, _synthSectionLevel, _studioMode);
     _organ.renderSplit(_bufOrganL.data(), _bufOrganR.data(), _bufRotaryL.data(), _bufRotaryR.data(), nFrames, sr, _organSectionLevel, splitRotary);
-    const float sf2BendRatio = std::pow(2.0f, _bankSlots[static_cast<int>(nord::Sf2SectionKind::PianoA)].bendSemis / 12.0f);
-    _sf2Pool.render(_bufSf2OrganL.data(), _bufSf2OrganR.data(),
-                    _bufSf2PianoL.data(), _bufSf2PianoR.data(),
-                    _bufSf2SynthL.data(), _bufSf2SynthR.data(),
-                    nFrames, sr, sf2BendRatio,
-                    _organSectionLevel,
-                    _pianoSectionLevel * _pianoLayerLevelA,
-                    _pianoSectionLevel * _pianoLayerLevelB,
-                    0.5f, false,
-                    _synthSectionLevel * _synthLayerLevelA,
-                    _synthSectionLevel * _synthLayerLevelB,
-                    _stringsSectionLevel * _stringsLayerLevelA,
-                    1.0f, 0.002f, 0.14f);
+
+    nord::Sf2RenderBuses sf2Buses;
+    sf2Buses.organL = _bufSf2OrganL.data();
+    sf2Buses.organR = _bufSf2OrganR.data();
+    sf2Buses.pianoAL = _bufSf2PianoAL.data();
+    sf2Buses.pianoAR = _bufSf2PianoAR.data();
+    sf2Buses.pianoBL = _bufSf2PianoBL.data();
+    sf2Buses.pianoBR = _bufSf2PianoBR.data();
+    sf2Buses.synthAL = _bufSf2SynthAL.data();
+    sf2Buses.synthAR = _bufSf2SynthAR.data();
+    sf2Buses.synthBL = _bufSf2SynthBL.data();
+    sf2Buses.synthBR = _bufSf2SynthBR.data();
+    sf2Buses.synthCL = _bufSf2StringsL.data();
+    sf2Buses.synthCR = _bufSf2StringsR.data();
+    sf2Buses.stringsBL = _bufSf2StringsBL.data();
+    sf2Buses.stringsBR = _bufSf2StringsBR.data();
+
+    nord::Sf2RenderParams sf2Params;
+    sf2Params.hostSampleRate = sr;
+    sf2Params.sectionGains = {
+        _organSectionLevel,
+        _pianoSectionLevel * _pianoLayerLevelA,
+        _pianoSectionLevel * _pianoLayerLevelB,
+        _synthSectionLevel * _synthLayerLevelA,
+        _synthSectionLevel * _synthLayerLevelB,
+        _stringsSectionLevel * _stringsLayerLevelA,
+        _stringsSectionLevel * _stringsLayerLevelB
+    };
+    for (size_t i = 0; i < nord::kNumSf2Sections; ++i) {
+        const float semis = _bankSlots[i].bendSemis;
+        sf2Params.pitchBendRatios[i] = (semis == 0.0f) ? 1.0f : std::pow(2.0f, semis / 12.0f);
+        sf2Params.modWheels[i] = _bankSlots[i].modWheel;
+    }
+    sf2Params.pianoBright = 0.5f;
+    sf2Params.pianoSoftRelease = false;
+    sf2Params.synthCutoff = _synthA.params.cutoff;
+    sf2Params.synthAttack = _synthA.params.attack;
+    sf2Params.synthRelease = _synthA.params.release;
+    sf2Params.maxActiveVoices = _studioMode ? 128 : 80;
+    sf2Params.useHermiteInterpolation = true;
+
+    _sf2Pool.renderSplit(sf2Buses, sf2Params, nFrames);
     _contPad.render(_bufPadL.data(), _bufPadR.data(), nFrames, sr);
     _chime.render(_bufChimeL.data(), _bufChimeR.data(), nFrames, sr);
     os_unfair_lock_unlock(&_lock);
@@ -1972,8 +2061,12 @@ static inline void mixBusToABL(AudioBufferList *abl,
     mixBusToABL(abl, bufCount, nFrames, _bufSynthAL.data(), _bufSynthAR.data(), rSynA, mask);
     mixBusToABL(abl, bufCount, nFrames, _bufSynthBL.data(), _bufSynthBR.data(), rSynB, mask);
     mixBusToABL(abl, bufCount, nFrames, _bufSf2OrganL.data(), _bufSf2OrganR.data(), rOrg, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufSf2PianoL.data(), _bufSf2PianoR.data(), rPnoA, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufSf2SynthL.data(), _bufSf2SynthR.data(), rStr, mask);
+    mixBusToABL(abl, bufCount, nFrames, _bufSf2PianoAL.data(), _bufSf2PianoAR.data(), rPnoA, mask);
+    mixBusToABL(abl, bufCount, nFrames, _bufSf2PianoBL.data(), _bufSf2PianoBR.data(), rPnoB, mask);
+    mixBusToABL(abl, bufCount, nFrames, _bufSf2SynthAL.data(), _bufSf2SynthAR.data(), rSynA, mask);
+    mixBusToABL(abl, bufCount, nFrames, _bufSf2SynthBL.data(), _bufSf2SynthBR.data(), rSynB, mask);
+    mixBusToABL(abl, bufCount, nFrames, _bufSf2StringsL.data(), _bufSf2StringsR.data(), rStr, mask);
+    mixBusToABL(abl, bufCount, nFrames, _bufSf2StringsBL.data(), _bufSf2StringsBR.data(), rStr, mask);
     if (splitRotary) {
         mixBusToABL(abl, bufCount, nFrames, _bufOrganL.data(), _bufOrganR.data(), rOrg, mask);
         mixBusToABL(abl, bufCount, nFrames, _bufRotaryL.data(), _bufRotaryR.data(), rRot, mask);
