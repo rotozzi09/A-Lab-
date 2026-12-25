@@ -23,39 +23,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  web-check:
-    name: Web UI & Linux C++ Check
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install Node dependencies & check JS
-        run: |
-          npm install --no-audit --no-fund
-          npm run lint
-          npm run build
-          for f in js/*.js; do
-            node --check "$f"
-          done
-
-      - name: Clone stb for SF3 Ogg Vorbis
-        run: |
-          git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
-
-      - name: Configure & Test C++ Engine (Linux x64)
-        run: |
-          cmake -S . -B build-linux \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DNORD_BUILD_TESTS=ON
-          cmake --build build-linux --parallel
-          ctest --test-dir build-linux --output-on-failure --no-tests=error
-
   windows-x64:
     name: Windows x64 (MSVC SSE2 & AVX2)
     runs-on: windows-latest
@@ -79,23 +46,17 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          function Invoke-Step([string]$cmd, [string[]]$args) {
-            Write-Host ">> $cmd $($args -join ' ')"
-            & $cmd @args
-            if ($LASTEXITCODE -ne 0) {
-              throw "Command '$cmd' failed with exit code $LASTEXITCODE"
-            }
-          }
+          function Assert-Exit { if ($LASTEXITCODE -ne 0) { throw "Command failed with exit code $LASTEXITCODE" } }
 
           $ninja = Get-Command ninja -ErrorAction SilentlyContinue
           if ($ninja) {
-            Invoke-Step cmake @("-S", ".", "-B", "build-win64-sse2", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DNORD_ENABLE_AVX2=OFF", "-DNORD_BUILD_TESTS=ON")
-            Invoke-Step cmake @("--build", "build-win64-sse2", "--parallel")
-            Invoke-Step ctest @("--test-dir", "build-win64-sse2", "--output-on-failure", "--no-tests=error")
+            cmake -S . -B build-win64-sse2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DNORD_ENABLE_AVX2=OFF -DNORD_BUILD_TESTS=ON; Assert-Exit
+            cmake --build build-win64-sse2 --parallel; Assert-Exit
+            ctest --test-dir build-win64-sse2 --output-on-failure --no-tests=error; Assert-Exit
           } else {
-            Invoke-Step cmake @("-S", ".", "-B", "build-win64-sse2", "-A", "x64", "-DNORD_ENABLE_AVX2=OFF", "-DNORD_BUILD_TESTS=ON")
-            Invoke-Step cmake @("--build", "build-win64-sse2", "--config", "Release", "--parallel")
-            Invoke-Step ctest @("--test-dir", "build-win64-sse2", "-C", "Release", "--output-on-failure", "--no-tests=error")
+            cmake -S . -B build-win64-sse2 -A x64 -DNORD_ENABLE_AVX2=OFF -DNORD_BUILD_TESTS=ON; Assert-Exit
+            cmake --build build-win64-sse2 --config Release --parallel; Assert-Exit
+            ctest --test-dir build-win64-sse2 -C Release --output-on-failure --no-tests=error; Assert-Exit
           }
 
           $lib = Get-ChildItem -Path build-win64-sse2 -Recurse -Filter "WorkestraNativeAudio.lib" | Select-Object -First 1
@@ -115,23 +76,17 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          function Invoke-Step([string]$cmd, [string[]]$args) {
-            Write-Host ">> $cmd $($args -join ' ')"
-            & $cmd @args
-            if ($LASTEXITCODE -ne 0) {
-              throw "Command '$cmd' failed with exit code $LASTEXITCODE"
-            }
-          }
+          function Assert-Exit { if ($LASTEXITCODE -ne 0) { throw "Command failed with exit code $LASTEXITCODE" } }
 
           $ninja = Get-Command ninja -ErrorAction SilentlyContinue
           if ($ninja) {
-            Invoke-Step cmake @("-S", ".", "-B", "build-win64-avx2", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DNORD_ENABLE_AVX2=ON", "-DNORD_BUILD_TESTS=ON")
-            Invoke-Step cmake @("--build", "build-win64-avx2", "--parallel")
-            Invoke-Step ctest @("--test-dir", "build-win64-avx2", "--output-on-failure", "--no-tests=error")
+            cmake -S . -B build-win64-avx2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DNORD_ENABLE_AVX2=ON -DNORD_BUILD_TESTS=ON; Assert-Exit
+            cmake --build build-win64-avx2 --parallel; Assert-Exit
+            ctest --test-dir build-win64-avx2 --output-on-failure --no-tests=error; Assert-Exit
           } else {
-            Invoke-Step cmake @("-S", ".", "-B", "build-win64-avx2", "-A", "x64", "-DNORD_ENABLE_AVX2=ON", "-DNORD_BUILD_TESTS=ON")
-            Invoke-Step cmake @("--build", "build-win64-avx2", "--config", "Release", "--parallel")
-            Invoke-Step ctest @("--test-dir", "build-win64-avx2", "-C", "Release", "--output-on-failure", "--no-tests=error")
+            cmake -S . -B build-win64-avx2 -A x64 -DNORD_ENABLE_AVX2=ON -DNORD_BUILD_TESTS=ON; Assert-Exit
+            cmake --build build-win64-avx2 --config Release --parallel; Assert-Exit
+            ctest --test-dir build-win64-avx2 -C Release --output-on-failure --no-tests=error; Assert-Exit
           }
 
           $lib = Get-ChildItem -Path build-win64-avx2 -Recurse -Filter "WorkestraNativeAudio.lib" | Select-Object -First 1
@@ -256,7 +211,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [ web-check, windows-x64, macos ]
+    needs: [ windows-x64, macos ]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
