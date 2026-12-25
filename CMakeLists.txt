@@ -27,6 +27,7 @@ endif()
 option(NORD_ENABLE_JUCE "Build with JUCE AudioFormatManager integration for WAV/AIFF/FLAC/OGG/MP3" OFF)
 option(NORD_ENABLE_AVX2 "Enable AVX2/FMA instructions when compiling for x86_64 hosts" OFF)
 option(NORD_BUILD_TESTS "Build standalone C++ host smoke test executable" OFF)
+option(NORD_BUILD_WINDOWS_APP "Build native Windows WorkestraPiano.exe desktop application (WebView2 + WASAPI + MIDI)" OFF)
 option(NORD_BUILD_PLUGIN_EXAMPLES "Reserved for JUCE plugin/app targets" OFF)
 
 if(NORD_ENABLE_JUCE)
@@ -96,6 +97,61 @@ target_link_libraries(WorkestraNativeAudio PUBLIC Threads::Threads)
 
 if(APPLE)
     target_link_libraries(WorkestraNativeAudio PUBLIC "-framework AudioToolbox" "-framework CoreAudio" "-framework Foundation")
+endif()
+
+if(WIN32 AND NORD_BUILD_WINDOWS_APP)
+    set(WV2_DIR "${CMAKE_CURRENT_BINARY_DIR}/webview2")
+    if(NOT EXISTS "${WV2_DIR}/build/native/include/WebView2.h")
+        file(DOWNLOAD
+            "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40"
+            "${CMAKE_CURRENT_BINARY_DIR}/webview2.zip"
+            TLS_VERIFY ON
+        )
+        file(MAKE_DIRECTORY "${WV2_DIR}")
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E tar xf "${CMAKE_CURRENT_BINARY_DIR}/webview2.zip"
+            WORKING_DIRECTORY "${WV2_DIR}"
+            RESULT_VARIABLE WV2_UNPACK_RES
+        )
+        if(NOT WV2_UNPACK_RES EQUAL 0)
+            message(FATAL_ERROR "Failed to extract Microsoft.Web.WebView2 package")
+        endif()
+    endif()
+
+    add_executable(WorkestraPiano WIN32 windows/WorkestraPianoWin.cpp)
+    target_include_directories(WorkestraPiano PRIVATE "${WV2_DIR}/build/native/include")
+    target_link_libraries(WorkestraPiano PRIVATE
+        WorkestraNativeAudio
+        "${WV2_DIR}/build/native/x64/WebView2Loader.dll.lib"
+        ole32 oleaut32 uuid avrt winmm dwmapi comdlg32 shell32 shlwapi propsys
+        mfplat mfreadwrite mfuuid user32 gdi32
+    )
+    if(MSVC)
+        target_compile_options(WorkestraPiano PRIVATE /W3 /O2 /EHsc /utf-8)
+        if(NORD_ENABLE_AVX2)
+            target_compile_options(WorkestraPiano PRIVATE /arch:AVX2)
+        endif()
+        target_compile_definitions(WorkestraPiano PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+    endif()
+
+    add_custom_command(TARGET WorkestraPiano POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${WV2_DIR}/build/native/x64/WebView2Loader.dll"
+            "$<TARGET_FILE_DIR:WorkestraPiano>/WebView2Loader.dll"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/index.html"
+            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/index.html"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/manifest.json"
+            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/manifest.json"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/css"
+            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/css"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/js"
+            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/js"
+    )
 endif()
 
 if(NORD_BUILD_TESTS)

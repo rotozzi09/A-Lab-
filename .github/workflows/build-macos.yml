@@ -1,0 +1,119 @@
+name: Build macOS (Intel & ARM)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS (${{ matrix.label }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: ARM64
+            cmake_archs: arm64
+            xcode_archs: arm64
+            run_ctest: true
+          - label: Intel-x86_64
+            cmake_archs: x86_64
+            xcode_archs: x86_64
+            run_ctest: false
+          - label: Universal
+            cmake_archs: "arm64;x86_64"
+            xcode_archs: "arm64 x86_64"
+            run_ctest: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone stb for SF3 Ogg Vorbis
+        run: |
+          git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
+
+      - name: Configure & Build C++ Engine (${{ matrix.label }})
+        run: |
+          cmake -S . -B build-cmake \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.cmake_archs }}" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DNORD_BUILD_TESTS=ON
+          cmake --build build-cmake --parallel
+          lipo -info build-cmake/libWorkestraNativeAudio.a
+          file build-cmake/WorkestraAudioCheck
+
+      - name: Run Native Audio Self-Test (${{ matrix.label }})
+        run: |
+          if [ "${{ matrix.run_ctest }}" = "true" ]; then
+            ctest --test-dir build-cmake --output-on-failure --no-tests=error
+          elif arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 ./build-cmake/WorkestraAudioCheck
+          else
+            echo "Rosetta 2 absent; verifying x86_64 Mach-O slice via lipo"
+            lipo -archs build-cmake/WorkestraAudioCheck | grep -q "x86_64"
+          fi
+
+      - name: Build WorkestraPiano.app (${{ matrix.label }})
+        run: |
+          mkdir -p build-xcode
+          cat > build-xcode/ci.xcconfig << 'EOF'
+          GCC_PREPROCESSOR_DEFINITIONS = $(inherited) NORD_HAS_STB_VORBIS=1
+          HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT)/../vendor/stb
+          EOF
+
+          xcodebuild \
+            -project macos/WorkestraPiano.xcodeproj \
+            -scheme WorkestraPiano \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -derivedDataPath build-xcode/DerivedData \
+            -xcconfig build-xcode/ci.xcconfig \
+            ARCHS="${{ matrix.xcode_archs }}" \
+            ONLY_ACTIVE_ARCH=NO \
+            MACOSX_DEPLOYMENT_TARGET=12.0 \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM="" \
+            clean build
+
+      - name: Verify & Package macOS Artifacts (${{ matrix.label }})
+        run: |
+          APP_PATH="build-xcode/DerivedData/Build/Products/Release/WorkestraPiano.app"
+          test -d "$APP_PATH"
+          lipo -info "$APP_PATH/Contents/MacOS/WorkestraPiano"
+          test -f "$APP_PATH/Contents/Resources/WebUI/index.html"
+          test -f "$APP_PATH/Contents/Resources/WebUI/js/app.js"
+
+          mkdir -p dist/artifacts dist/lib-pkg/include dist/lib-pkg/lib
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$APP_PATH" \
+            "dist/artifacts/WorkestraPiano-macOS-${{ matrix.label }}.zip"
+
+          cp build-cmake/libWorkestraNativeAudio.a dist/lib-pkg/lib/
+          cp Source/*.h dist/lib-pkg/include/
+          cp CMakeLists.txt dist/lib-pkg/
+          ditto -c -k --sequesterRsrc \
+            dist/lib-pkg \
+            "dist/artifacts/WorkestraNativeAudio-macOS-${{ matrix.label }}.zip"
+
+      - name: Upload macOS Artifacts (${{ matrix.label }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorkestraPiano-macOS-${{ matrix.label }}
+          path: dist/artifacts/*.zip
+          if-no-files-found: error
