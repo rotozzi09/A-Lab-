@@ -1,0 +1,234 @@
+name: Build Native Audio (Windows x64 & macOS Intel/ARM)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_avx2:
+        description: 'Build extra Windows x64 AVX2/FMA optimization variant'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-check:
+    name: Web UI & Linux C++ Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Node dependencies & check JS
+        run: |
+          npm install --no-audit --no-fund
+          npm run lint
+          npm run build
+          for f in js/*.js; do
+            node --check "$f"
+          done
+
+      - name: Configure & Test C++ Engine (Linux x64)
+        run: |
+          cmake -S . -B build-linux \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DNORD_BUILD_TESTS=ON
+          cmake --build build-linux --parallel
+          ctest --test-dir build-linux --output-on-failure
+
+  windows-x64:
+    name: Windows x64 (MSVC SSE2 & AVX2)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone stb for SF3 Ogg Vorbis
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
+
+      - name: Configure & Build Windows x64 (SSE2/DAZ Baseline)
+        shell: pwsh
+        run: |
+          cmake -S . -B build-win64-sse2 -G "Visual Studio 17 2022" -A x64 `
+            -DNORD_ENABLE_AVX2=OFF `
+            -DNORD_BUILD_TESTS=ON `
+            -DFETCHCONTENT_SOURCE_DIR_STB="$PWD/vendor/stb"
+          cmake --build build-win64-sse2 --config Release --parallel
+          ctest --test-dir build-win64-sse2 -C Release --output-on-failure
+
+      - name: Package Windows x64 Baseline Artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/win64-x64/include, dist/win64-x64/lib, dist/win64-x64/bin, dist/artifacts | Out-Null
+          Copy-Item build-win64-sse2/Release/WorkestraNativeAudio.lib dist/win64-x64/lib/
+          Copy-Item build-win64-sse2/Release/WorkestraAudioCheck.exe dist/win64-x64/bin/
+          Copy-Item Source/*.h dist/win64-x64/include/
+          Copy-Item CMakeLists.txt dist/win64-x64/
+          Compress-Archive -Path dist/win64-x64/* -DestinationPath dist/artifacts/WorkestraNativeAudio-Windows-x64.zip -Force
+
+      - name: Configure & Build Windows x64 (AVX2/FMA)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_avx2 }}
+        shell: pwsh
+        run: |
+          cmake -S . -B build-win64-avx2 -G "Visual Studio 17 2022" -A x64 `
+            -DNORD_ENABLE_AVX2=ON `
+            -DNORD_BUILD_TESTS=ON `
+            -DFETCHCONTENT_SOURCE_DIR_STB="$PWD/vendor/stb"
+          cmake --build build-win64-avx2 --config Release --parallel
+          ctest --test-dir build-win64-avx2 -C Release --output-on-failure
+
+      - name: Package Windows x64 AVX2 Artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_avx2 }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/win64-x64-avx2/include, dist/win64-x64-avx2/lib, dist/win64-x64-avx2/bin, dist/artifacts | Out-Null
+          Copy-Item build-win64-avx2/Release/WorkestraNativeAudio.lib dist/win64-x64-avx2/lib/
+          Copy-Item build-win64-avx2/Release/WorkestraAudioCheck.exe dist/win64-x64-avx2/bin/
+          Copy-Item Source/*.h dist/win64-x64-avx2/include/
+          Copy-Item CMakeLists.txt dist/win64-x64-avx2/
+          Compress-Archive -Path dist/win64-x64-avx2/* -DestinationPath dist/artifacts/WorkestraNativeAudio-Windows-x64-AVX2.zip -Force
+
+      - name: Upload Windows x64 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-builds
+          path: dist/artifacts/*.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS (${{ matrix.label }})
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: ARM64
+            cmake_archs: arm64
+            xcode_archs: arm64
+            run_ctest: true
+          - label: Intel-x86_64
+            cmake_archs: x86_64
+            xcode_archs: x86_64
+            run_ctest: false
+          - label: Universal
+            cmake_archs: "arm64;x86_64"
+            xcode_archs: "arm64 x86_64"
+            run_ctest: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone stb for SF3 Ogg Vorbis
+        run: |
+          git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
+
+      - name: Configure & Build C++ Engine (${{ matrix.label }})
+        run: |
+          cmake -S . -B build-cmake \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.cmake_archs }}" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DNORD_BUILD_TESTS=ON \
+            -DFETCHCONTENT_SOURCE_DIR_STB="$PWD/vendor/stb"
+          cmake --build build-cmake --parallel
+          lipo -info build-cmake/libWorkestraNativeAudio.a
+          file build-cmake/WorkestraAudioCheck
+
+      - name: Run Native Audio Self-Test (${{ matrix.label }})
+        run: |
+          if [ "${{ matrix.run_ctest }}" = "true" ]; then
+            ctest --test-dir build-cmake --output-on-failure
+          elif arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 ./build-cmake/WorkestraAudioCheck
+          else
+            echo "Rosetta 2 absent; verifying x86_64 Mach-O slice via lipo"
+            lipo -archs build-cmake/WorkestraAudioCheck | grep -q "x86_64"
+          fi
+
+      - name: Build WorkestraPiano.app (${{ matrix.label }})
+        run: |
+          mkdir -p build-xcode
+          cat > build-xcode/ci.xcconfig << 'EOF'
+          GCC_PREPROCESSOR_DEFINITIONS = $(inherited) NORD_HAS_STB_VORBIS=1
+          HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT)/../vendor/stb
+          EOF
+
+          xcodebuild \
+            -project macos/WorkestraPiano.xcodeproj \
+            -scheme WorkestraPiano \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -derivedDataPath build-xcode/DerivedData \
+            -xcconfig build-xcode/ci.xcconfig \
+            ARCHS="${{ matrix.xcode_archs }}" \
+            ONLY_ACTIVE_ARCH=NO \
+            MACOSX_DEPLOYMENT_TARGET=12.0 \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM="" \
+            clean build
+
+      - name: Verify & Package macOS Artifacts (${{ matrix.label }})
+        run: |
+          APP_PATH="build-xcode/DerivedData/Build/Products/Release/WorkestraPiano.app"
+          test -d "$APP_PATH"
+          lipo -info "$APP_PATH/Contents/MacOS/WorkestraPiano"
+          test -f "$APP_PATH/Contents/Resources/WebUI/index.html"
+          test -f "$APP_PATH/Contents/Resources/WebUI/js/app.js"
+
+          mkdir -p dist/artifacts dist/lib-pkg/include dist/lib-pkg/lib
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$APP_PATH" \
+            "dist/artifacts/WorkestraPiano-macOS-${{ matrix.label }}.zip"
+
+          cp build-cmake/libWorkestraNativeAudio.a dist/lib-pkg/lib/
+          cp Source/*.h dist/lib-pkg/include/
+          cp CMakeLists.txt dist/lib-pkg/
+          ditto -c -k --sequesterRsrc \
+            dist/lib-pkg \
+            "dist/artifacts/WorkestraNativeAudio-macOS-${{ matrix.label }}.zip"
+
+      - name: Upload macOS Artifacts (${{ matrix.label }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.label }}-builds
+          path: dist/artifacts/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [ web-check, windows-x64, macos ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*.zip
+          generate_release_notes: true

@@ -23,6 +23,7 @@ FetchContent_MakeAvailable(stb)
 
 option(NORD_ENABLE_JUCE "Build with JUCE AudioFormatManager integration for WAV/AIFF/FLAC/OGG/MP3" OFF)
 option(NORD_ENABLE_AVX2 "Enable AVX2/FMA instructions when compiling for x86_64 hosts" OFF)
+option(NORD_BUILD_TESTS "Build standalone C++ host smoke test executable" OFF)
 option(NORD_BUILD_PLUGIN_EXAMPLES "Reserved for JUCE plugin/app targets" OFF)
 
 if(NORD_ENABLE_JUCE)
@@ -92,4 +93,11 @@ target_link_libraries(WorkestraNativeAudio PUBLIC Threads::Threads)
 
 if(APPLE)
     target_link_libraries(WorkestraNativeAudio PUBLIC "-framework AudioToolbox" "-framework CoreAudio" "-framework Foundation")
+endif()
+
+if(NORD_BUILD_TESTS)
+    enable_testing()
+    add_executable(WorkestraAudioCheck Source/SmokeTest.cpp)
+    target_link_libraries(WorkestraAudioCheck PRIVATE WorkestraNativeAudio)
+    add_test(NAME WorkestraAudioCheck COMMAND WorkestraAudioCheck)
 endif()

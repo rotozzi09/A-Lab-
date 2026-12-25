@@ -3,3 +3,8 @@ node_modules/
 .backups/
 .DS_Store
 *.log
+vendor/
+dist/
+build/
+build-*/
+
