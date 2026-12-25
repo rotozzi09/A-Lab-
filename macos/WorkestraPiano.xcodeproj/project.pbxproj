@@ -224,7 +224,7 @@
 
 /* Begin XCBuildConfiguration section */
 		E80000010000000000000001 /* Debug */ = {
-			isa = PBXBuildConfiguration;
+			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -247,7 +247,7 @@
 			name = Debug;
 		};
 		E80000020000000000000001 /* Release */ = {
-			isa = PBXBuildConfiguration;
+			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -269,7 +269,7 @@
 			name = Release;
 		};
 		E80000030000000000000001 /* Debug */ = {
-			isa = PBXBuildConfiguration;
+			isa = XCBuildConfiguration;
 			buildSettings = {
 				ARCHS = "$(ARCHS_STANDARD)";
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -296,7 +296,7 @@
 			name = Debug;
 		};
 		E80000040000000000000001 /* Release */ = {
-			isa = PBXBuildConfiguration;
+			isa = XCBuildConfiguration;
 			buildSettings = {
 				ARCHS = "$(ARCHS_STANDARD)";
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -326,7 +326,7 @@
 
 /* Begin XCConfigurationList section */
 		E90000010000000000000001 /* Build configuration list for PBXProject "WorkestraPiano" */ = {
-			isa = PBXConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				E80000010000000000000001 /* Debug */,
 				E80000020000000000000001 /* Release */,
@@ -335,7 +335,7 @@
 			defaultConfigurationName = Release;
 		};
 		E90000020000000000000001 /* Build configuration list for PBXNativeTarget "WorkestraPiano" */ = {
-			isa = PBXConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				E80000030000000000000001 /* Debug */,
 				E80000040000000000000001 /* Release */,
