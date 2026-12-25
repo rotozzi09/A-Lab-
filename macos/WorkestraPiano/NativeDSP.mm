@@ -1738,7 +1738,7 @@ struct DspBusRoute {
     // oldBank & freed released outside real-time lock
 }
 
-- (NSDictionary<NSString *, id> *)loadNativeBankSyncFromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset {
+- (NSDictionary<NSString *, id> *)loadNativeBankSync(fromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset {
     const std::string stdPath = path ? std::string([path UTF8String]) : std::string();
     const nord::NativeLoadResult res = _bankLoader.loadFromPath(stdPath);
     const int idx = sectionIndexFromSlot(slot);

@@ -52,7 +52,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Native C++ multi-format bank loader & voice pool (SF2/SF3/SFZ/NPNO/NSMP/WAV/AIFF/FLAC/OGG/MP3)
 // slot: @"piano:A", @"piano:B", @"strings:A", @"strings:B", @"synth:A", @"synth:B", @"organ:A"
-- (NSDictionary<NSString *, id> *)loadNativeBankSyncFromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset;
+- (NSDictionary<NSString *, id> *)loadNativeBankSync(fromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset;
 - (void)loadNativeBankAsyncFromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset completion:(void (^)(NSDictionary<NSString *, id> *result))completion;
 - (void)unloadNativeBankSlot:(NSString *)slot;
 - (BOOL)hasNativeBankSlot:(NSString *)slot;

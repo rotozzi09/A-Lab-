@@ -2425,7 +2425,7 @@ final class AudioMidiEngine {
         }
 
         let key = "\(section):\(layer)"
-        let nativeResult = dsp.loadNativeBankSyncFromPath(resolvedURL.path, slot: key, bank: Int32(bank), preset: Int32(preset))
+        let nativeResult = dsp.loadNativeBankSync(fromPath: resolvedURL.path, slot: key, bank: Int32(bank), preset: Int32(preset))
         dsp.reclaimRetiredNativeBanks()
         let status = nativeResult["status"] as? String ?? "failed"
         if status != "loaded" {
