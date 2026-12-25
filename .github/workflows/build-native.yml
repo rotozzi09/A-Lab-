@@ -128,8 +128,8 @@ jobs:
               -quiet \
               clean build 2>&1 | tee "${log_file}"; then
               echo "::error::xcodebuild failed for ${label} (${archs})"
-              echo "=== Compiler / Build Errors (${label}) ==="
-              grep -nE -C 2 "error:|fatal error:|Undefined symbols|BUILD FAILED" "${log_file}" | head -n 80 || tail -n 60 "${log_file}"
+              echo "=== Full xcodebuild Log Tail (${label}) ==="
+              tail -n 100 "${log_file}"
               return 1
             fi
 
