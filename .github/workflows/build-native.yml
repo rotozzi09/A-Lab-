@@ -1,0 +1,166 @@
+name: Build Windows x64 & macOS (Intel + ARM)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    name: Windows x64 (WorkestraPiano.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Clone stb for SF3 Ogg Vorbis
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path vendor/stb)) {
+            git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build, Test & Stage WorkestraPiano.exe (Windows x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Assert-Exit { if ($LASTEXITCODE -ne 0) { throw "Command failed with exit code $LASTEXITCODE" } }
+
+          $ninja = Get-Command ninja -ErrorAction SilentlyContinue
+          if ($ninja) {
+            cmake -S . -B build-win64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DNORD_ENABLE_AVX2=OFF -DNORD_BUILD_TESTS=ON -DNORD_BUILD_WINDOWS_APP=ON; Assert-Exit
+            cmake --build build-win64 --parallel; Assert-Exit
+            ctest --test-dir build-win64 --output-on-failure --no-tests=error; Assert-Exit
+          } else {
+            cmake -S . -B build-win64 -A x64 -DNORD_ENABLE_AVX2=OFF -DNORD_BUILD_TESTS=ON -DNORD_BUILD_WINDOWS_APP=ON; Assert-Exit
+            cmake --build build-win64 --config Release --parallel; Assert-Exit
+            ctest --test-dir build-win64 -C Release --output-on-failure --no-tests=error; Assert-Exit
+          }
+
+          $exeApp = Get-ChildItem -Path build-win64 -Recurse -Filter "WorkestraPiano.exe" | Select-Object -First 1
+          $dllWv2 = Get-ChildItem -Path build-win64 -Recurse -Filter "WebView2Loader.dll" | Select-Object -First 1
+          if (-not $exeApp) { throw "WorkestraPiano.exe was not produced" }
+          if (-not $dllWv2) { throw "WebView2Loader.dll was not produced" }
+
+          New-Item -ItemType Directory -Force -Path dist/app-win64 | Out-Null
+          Copy-Item $exeApp.FullName dist/app-win64/
+          Copy-Item $dllWv2.FullName dist/app-win64/
+          Copy-Item -Recurse -Force (Join-Path $exeApp.DirectoryName "WebUI") dist/app-win64/
+          Get-ChildItem dist/app-win64
+
+      - name: Upload WorkestraPiano.exe (Windows x64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorkestraPiano-Windows-x64-EXE
+          path: dist/app-win64/
+          if-no-files-found: error
+
+  macos-intel-arm:
+    name: macOS Intel & ARM (.dmg)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone stb for SF3 Ogg Vorbis
+        run: |
+          if [ ! -d vendor/stb ]; then
+            git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
+          fi
+
+      - name: Build & Test C++ Audio Engine (ARM64 + Intel x86_64)
+        run: |
+          cmake -S . -B build-cmake \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DNORD_BUILD_TESTS=ON
+          cmake --build build-cmake --parallel
+          lipo -archs build-cmake/libWorkestraNativeAudio.a | grep -q "arm64"
+          lipo -archs build-cmake/libWorkestraNativeAudio.a | grep -q "x86_64"
+          ctest --test-dir build-cmake --output-on-failure --no-tests=error
+
+      - name: Build macOS Apps (ARM64, Intel x86_64 & Universal)
+        run: |
+          mkdir -p build-xcode dist/dmg-out
+          cat > build-xcode/ci.xcconfig << 'EOF'
+          GCC_PREPROCESSOR_DEFINITIONS = $(inherited) NORD_HAS_STB_VORBIS=1
+          HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT)/../vendor/stb
+          EOF
+
+          build_mac_variant() {
+            local label="$1"
+            local archs="$2"
+            local derived="build-xcode/DerivedData-${label}"
+            local app_path="${derived}/Build/Products/Release/WorkestraPiano.app"
+            local stage="dist/dmg-src-${label}"
+
+            xcodebuild \
+              -project macos/WorkestraPiano.xcodeproj \
+              -scheme WorkestraPiano \
+              -configuration Release \
+              -destination "generic/platform=macOS" \
+              -derivedDataPath "${derived}" \
+              -xcconfig build-xcode/ci.xcconfig \
+              ARCHS="${archs}" \
+              ONLY_ACTIVE_ARCH=NO \
+              MACOSX_DEPLOYMENT_TARGET=12.0 \
+              CODE_SIGN_IDENTITY="-" \
+              CODE_SIGNING_ALLOWED=YES \
+              CODE_SIGNING_REQUIRED=NO \
+              DEVELOPMENT_TEAM="" \
+              clean build
+
+            test -d "${app_path}"
+            lipo -info "${app_path}/Contents/MacOS/WorkestraPiano"
+            test -f "${app_path}/Contents/Resources/WebUI/index.html"
+            test -f "${app_path}/Contents/Resources/WebUI/js/app.js"
+
+            rm -rf "${stage}"
+            mkdir -p "${stage}"
+            ditto "${app_path}" "${stage}/WorkestraPiano.app"
+            ln -s /Applications "${stage}/Applications"
+            hdiutil create -volname "WorkestraPiano" \
+              -srcfolder "${stage}" \
+              -ov -format UDZO \
+              "dist/dmg-out/WorkestraPiano-macOS-${label}.dmg"
+          }
+
+          build_mac_variant "ARM64" "arm64"
+          build_mac_variant "Intel-x86_64" "x86_64"
+          build_mac_variant "Universal" "arm64 x86_64"
+
+      - name: Upload WorkestraPiano macOS ARM64 (.dmg)
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorkestraPiano-macOS-ARM64
+          path: dist/dmg-out/WorkestraPiano-macOS-ARM64.dmg
+          if-no-files-found: error
+
+      - name: Upload WorkestraPiano macOS Intel x86_64 (.dmg)
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorkestraPiano-macOS-Intel-x86_64
+          path: dist/dmg-out/WorkestraPiano-macOS-Intel-x86_64.dmg
+          if-no-files-found: error
+
+      - name: Upload WorkestraPiano macOS Universal (.dmg)
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorkestraPiano-macOS-Universal
+          path: dist/dmg-out/WorkestraPiano-macOS-Universal.dmg
+          if-no-files-found: error
