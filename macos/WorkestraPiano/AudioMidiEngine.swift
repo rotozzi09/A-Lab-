@@ -1701,14 +1701,14 @@ final class AudioMidiEngine {
         var eventList = MIDIEventList()
         let pkt = MIDIEventListInit(&eventList, ._1_0)
         var w = word
-        MIDIEventListAdd(&eventList, MemoryLayout<MIDIEventList>.size, pkt, 0, 1, &w)
+        _ = MIDIEventListAdd(&eventList, MemoryLayout<MIDIEventList>.size, pkt, 0, 1, &w)
         if MIDISendEventList(midiOutputPort, obj, &eventList) == noErr {
             return true
         }
         var packetList = MIDIPacketList()
         let p = MIDIPacketListInit(&packetList)
         let bytes: [UInt8] = msgLen == 2 ? [status, data1 & 0x7F] : [status, data1 & 0x7F, data2 & 0x7F]
-        MIDIPacketListAdd(&packetList, MemoryLayout<MIDIPacketList>.size, p, 0, bytes.count, bytes)
+        _ = MIDIPacketListAdd(&packetList, MemoryLayout<MIDIPacketList>.size, p, 0, bytes.count, bytes)
         return MIDISend(midiOutputPort, obj, &packetList) == noErr
     }
 
@@ -2219,7 +2219,7 @@ final class AudioMidiEngine {
         }
         var consumed = false
         var convError: NSError?
-        converter.convert(to: outBuffer, error: &convError) { _, outStatus in
+        _ = converter.convert(to: outBuffer, error: &convError) { _, outStatus in
             if consumed {
                 outStatus.pointee = .endOfStream
                 return nil

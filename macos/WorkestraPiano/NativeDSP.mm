@@ -1226,7 +1226,7 @@ struct ContinuousPadEngine {
 
 - (instancetype)initWithComponentDescription:(AudioComponentDescription)componentDescription
                                      options:(AudioComponentInstantiationOptions)options
-                                       error:(NSError **)outError {
+                                       error:(NSError * _Nullable * _Nullable)outError {
     self = [super initWithComponentDescription:componentDescription options:options error:outError];
     if (self) {
         _targetLeftChannel = 0;

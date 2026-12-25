@@ -99,17 +99,19 @@ jobs:
           mkdir -p build-xcode dist/dmg-out
           cat > build-xcode/ci.xcconfig << 'EOF'
           GCC_PREPROCESSOR_DEFINITIONS = $(inherited) NORD_HAS_STB_VORBIS=1
-          HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT)/../vendor/stb
+          HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT)/../vendor/stb $(SRCROOT)/../Source
           EOF
 
           build_mac_variant() {
             local label="$1"
             local archs="$2"
             local derived="build-xcode/DerivedData-${label}"
+            local log_file="build-xcode/xcodebuild-${label}.log"
             local app_path="${derived}/Build/Products/Release/WorkestraPiano.app"
             local stage="dist/dmg-src-${label}"
 
-            xcodebuild \
+            set -o pipefail
+            if ! xcodebuild \
               -project macos/WorkestraPiano.xcodeproj \
               -scheme WorkestraPiano \
               -configuration Release \
@@ -123,7 +125,13 @@ jobs:
               CODE_SIGNING_ALLOWED=YES \
               CODE_SIGNING_REQUIRED=NO \
               DEVELOPMENT_TEAM="" \
-              clean build
+              -quiet \
+              clean build 2>&1 | tee "${log_file}"; then
+              echo "::error::xcodebuild failed for ${label} (${archs})"
+              echo "=== Compiler / Build Errors (${label}) ==="
+              grep -nE -C 2 "error:|fatal error:|Undefined symbols|BUILD FAILED" "${log_file}" | head -n 80 || tail -n 60 "${log_file}"
+              return 1
+            fi
 
             test -d "${app_path}"
             lipo -info "${app_path}/Contents/MacOS/WorkestraPiano"
