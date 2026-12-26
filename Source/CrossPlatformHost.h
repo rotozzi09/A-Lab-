@@ -3,6 +3,7 @@
 #include "NativeBankLoader.h"
 #include "Sf2Engine.h"
 #include "OrganEngine.h"
+#include "MasterFxChain.h"
 
 #include <array>
 #include <atomic>
@@ -60,6 +61,9 @@ public:
     void setPianoParams(float bright, bool softRelease);
     void setSynthParams(float cutoff, float attackSec, float releaseSec);
 
+    // Master & per-section FX controls
+    void setFxParam(const std::string& param, float value, const std::string& strValue = "", const std::string& section = "", const std::string& layer = "");
+
     // Dedicated Tonewheel Organ controls
     void setOrganBar(int manual, int index, int level);
     void setOrganModel(int manual, const std::string& model);
@@ -110,7 +114,7 @@ private:
         int bankNum = 0;
         int presetNum = 0;
         bool sustainDown = false;
-        float gain = 1.0f;
+        float gain = 0.896f; // matches 0.8 * 0.8 * 1.4 default fader level
         float bendSemis = 0.0f;
         float modWheel = 0.0f;
     };
@@ -129,6 +133,7 @@ private:
     NativeBankLoader loader_;
     Sf2VoicePool pool_;
     OrganEngine organ_;
+    MasterFxChain fx_;
     std::array<SlotState, kNumSlots> slots_{};
 
     std::atomic<double> sampleRate_{48000.0};
@@ -147,6 +152,7 @@ private:
     std::vector<float> scratchSynthBL_, scratchSynthBR_;
     std::vector<float> scratchSynthCL_, scratchSynthCR_;
     std::vector<float> scratchStringsBL_, scratchStringsBR_;
+    std::vector<float> scratchModL_, scratchModR_;
 };
 
 } // namespace nord

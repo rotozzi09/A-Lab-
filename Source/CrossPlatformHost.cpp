@@ -30,7 +30,10 @@ CrossPlatformHost::CrossPlatformHost(double sampleRate, size_t maxScratchFrames)
     scratchSynthCR_.assign(maxScratchFrames_, 0.0f);
     scratchStringsBL_.assign(maxScratchFrames_, 0.0f);
     scratchStringsBR_.assign(maxScratchFrames_, 0.0f);
+    scratchModL_.assign(maxScratchFrames_, 0.0f);
+    scratchModR_.assign(maxScratchFrames_, 0.0f);
 
+    fx_.prepare(sampleRate_.load(std::memory_order_relaxed));
     pool_.setMaxActiveVoices(80);
 #if defined(NORD_HAS_JUCE)
     loader_.setAudioFileDecoder(NativeBankLoader::makeJuceAudioFileDecoder());
@@ -40,6 +43,8 @@ CrossPlatformHost::CrossPlatformHost(double sampleRate, size_t maxScratchFrames)
 void CrossPlatformHost::setSampleRate(double sampleRate) {
     if (sampleRate > 8000.0) {
         sampleRate_.store(sampleRate, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(mutex_);
+        fx_.prepare(sampleRate);
     }
 }
 
@@ -169,7 +174,7 @@ void CrossPlatformHost::unloadSlot(Sf2SectionKind section) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         drainMidiQueueLocked();
-        pool_.stopSection(section);
+        pool_.releaseSection(section);
         oldBank = std::move(slots_[idx].bank);
         slots_[idx].bankNum = 0;
         slots_[idx].presetNum = 0;
@@ -237,6 +242,57 @@ void CrossPlatformHost::setSynthParams(float cutoff, float attackSec, float rele
     synthCutoff_ = std::clamp(cutoff, 0.02f, 1.0f);
     synthAttack_ = std::clamp(attackSec, 0.001f, 2.0f);
     synthRelease_ = std::clamp(releaseSec, 0.01f, 4.0f);
+}
+
+void CrossPlatformHost::setFxParam(const std::string& param, float value, const std::string& strValue, const std::string& section, const std::string& layer) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (param == "master") {
+        fx_.setMaster(value * value * 1.2f);
+    } else if (param == "bass") {
+        fx_.setBass(value);
+    } else if (param == "mid") {
+        fx_.setMid(value);
+    } else if (param == "treble") {
+        fx_.setTreble(value);
+    } else if (param == "comp") {
+        fx_.setComp(value);
+    } else if (param == "chorus") {
+        fx_.setChorus(value);
+    } else if (param == "delay") {
+        fx_.setDelay(value);
+    } else if (param == "delayTime") {
+        fx_.setDelayTime(value);
+    } else if (param == "delayFeedback") {
+        fx_.setDelayFeedback(value);
+    } else if (param == "delayMode") {
+        fx_.setDelayMode(strValue);
+    } else if (param == "reverb") {
+        fx_.setReverb(value);
+    } else if (param == "reverbSize") {
+        fx_.setReverbSize(value);
+    } else if (param == "reverbTone") {
+        fx_.setReverbTone(value);
+    } else if (param == "reverbType") {
+        fx_.setReverbType(strValue);
+    } else if (param == "mod1Type") {
+        fx_.setMod1Type(strValue);
+    } else if (param == "mod1Rate") {
+        fx_.setMod1Rate(value);
+    } else if (param == "mod1Amount") {
+        fx_.setMod1Amount(value);
+    } else if (param == "modSend") {
+        fx_.setModSend(MasterFxChain::sectionFromName(section), value);
+    } else if (param == "ampType") {
+        fx_.setAmpType(MasterFxChain::sectionFromName(section), strValue);
+    } else if (param == "ampDrive") {
+        fx_.setAmpDrive(MasterFxChain::sectionFromName(section), value);
+    } else if (param == "stringsCutoff") {
+        fx_.setStringsCutoff(layer == "B" ? 1 : 0, value);
+    } else if (param == "synthCutoff") {
+        synthCutoff_ = std::clamp(value, 0.02f, 1.0f);
+    } else if (param == "timbre") {
+        fx_.setPianoTimbre(static_cast<int>(std::llround(value)));
+    }
 }
 
 void CrossPlatformHost::setOrganBar(int manual, int index, int level) {
@@ -393,6 +449,8 @@ void CrossPlatformHost::renderStereo(float* outL, float* outR, int numFrames, do
         std::memset(scratchSynthCR_.data(), 0, bytes);
         std::memset(scratchStringsBL_.data(), 0, bytes);
         std::memset(scratchStringsBR_.data(), 0, bytes);
+        std::memset(scratchModL_.data(), 0, bytes);
+        std::memset(scratchModR_.data(), 0, bytes);
 
         Sf2RenderBuses buses;
         buses.organL = scratchOrganL_.data();
@@ -414,16 +472,47 @@ void CrossPlatformHost::renderStereo(float* outL, float* outR, int numFrames, do
 
         const auto& organSlot = slots_[slotIdx(Sf2SectionKind::Organ)];
         if (!organSlot.bank || organSlot.bank->empty()) {
-            organ_.renderSplit(buses.organL, buses.organR, nullptr, nullptr, chunk, sr, organSlot.gain, false);
+            organ_.renderSplit(buses.organL, buses.organR, nullptr, nullptr, chunk, params.hostSampleRate, organSlot.gain, false);
         }
+
+        // Per-section inline processors (Piano Timbre EQ, Strings Cutoff A/B, Amp/Drive, Mod1 sends)
+        fx_.processPianoTimbre(scratchPianoAL_.data(), scratchPianoAR_.data(), chunk);
+        fx_.processPianoTimbre(scratchPianoBL_.data(), scratchPianoBR_.data(), chunk);
+        fx_.processStringsFilter(0, scratchSynthCL_.data(), scratchSynthCR_.data(), chunk);
+        fx_.processStringsFilter(1, scratchStringsBL_.data(), scratchStringsBR_.data(), chunk);
+
+        fx_.processSectionAmp(MasterFxChain::SecOrgan, scratchOrganL_.data(), scratchOrganR_.data(), chunk);
+        fx_.processSectionAmp(MasterFxChain::SecPiano, scratchPianoAL_.data(), scratchPianoAR_.data(), chunk);
+        fx_.processSectionAmp(MasterFxChain::SecPiano, scratchPianoBL_.data(), scratchPianoBR_.data(), chunk);
+        fx_.processSectionAmp(MasterFxChain::SecSynthA, scratchSynthAL_.data(), scratchSynthAR_.data(), chunk);
+        fx_.processSectionAmp(MasterFxChain::SecSynthB, scratchSynthBL_.data(), scratchSynthBR_.data(), chunk);
+        fx_.processSectionAmp(MasterFxChain::SecStringsA, scratchSynthCL_.data(), scratchSynthCR_.data(), chunk);
+        fx_.processSectionAmp(MasterFxChain::SecStringsB, scratchStringsBL_.data(), scratchStringsBR_.data(), chunk);
+
+        fx_.accumulateModSend(MasterFxChain::SecOrgan, scratchOrganL_.data(), scratchOrganR_.data(), scratchModL_.data(), scratchModR_.data(), chunk);
+        fx_.accumulateModSend(MasterFxChain::SecPiano, scratchPianoAL_.data(), scratchPianoAR_.data(), scratchModL_.data(), scratchModR_.data(), chunk);
+        fx_.accumulateModSend(MasterFxChain::SecPiano, scratchPianoBL_.data(), scratchPianoBR_.data(), scratchModL_.data(), scratchModR_.data(), chunk);
+        fx_.accumulateModSend(MasterFxChain::SecSynthA, scratchSynthAL_.data(), scratchSynthAR_.data(), scratchModL_.data(), scratchModR_.data(), chunk);
+        fx_.accumulateModSend(MasterFxChain::SecSynthB, scratchSynthBL_.data(), scratchSynthBR_.data(), scratchModL_.data(), scratchModR_.data(), chunk);
+        fx_.accumulateModSend(MasterFxChain::SecStringsA, scratchSynthCL_.data(), scratchSynthCR_.data(), scratchModL_.data(), scratchModR_.data(), chunk);
+        fx_.accumulateModSend(MasterFxChain::SecStringsB, scratchStringsBL_.data(), scratchStringsBR_.data(), scratchModL_.data(), scratchModR_.data(), chunk);
 
         float* dstL = outL + offset;
         float* dstR = outR + offset;
         for (int i = 0; i < chunk; ++i) {
-            dstL[i] += scratchOrganL_[i] + scratchPianoAL_[i] + scratchPianoBL_[i] +
-                       scratchSynthAL_[i] + scratchSynthBL_[i] + scratchSynthCL_[i] + scratchStringsBL_[i];
-            dstR[i] += scratchOrganR_[i] + scratchPianoAR_[i] + scratchPianoBR_[i] +
-                       scratchSynthAR_[i] + scratchSynthBR_[i] + scratchSynthCR_[i] + scratchStringsBR_[i];
+            dstL[i] = scratchOrganL_[i] + scratchPianoAL_[i] + scratchPianoBL_[i] +
+                      scratchSynthAL_[i] + scratchSynthBL_[i] + scratchSynthCL_[i] + scratchStringsBL_[i];
+            dstR[i] = scratchOrganR_[i] + scratchPianoAR_[i] + scratchPianoBR_[i] +
+                      scratchSynthAR_[i] + scratchSynthBR_[i] + scratchSynthCR_[i] + scratchStringsBR_[i];
+        }
+
+        // Master FX chain (Mod1 -> Chorus -> Compressor -> 3-Band EQ -> Delay -> Reverb)
+        fx_.processMaster(dstL, dstR, scratchModL_.data(), scratchModR_.data(), chunk);
+
+        const float masterG = fx_.getMaster();
+        for (int i = 0; i < chunk; ++i) {
+            dstL[i] *= masterG;
+            dstR[i] *= masterG;
         }
         offset += chunk;
     }

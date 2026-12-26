@@ -23,8 +23,8 @@
 		A20000050000000000000001 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000050000000000000001 /* WebKit.framework */; };
 		A20000060000000000000001 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000060000000000000001 /* Foundation.framework */; };
 		A20000070000000000000001 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000070000000000000001 /* AppKit.framework */; };
-		A20000080000000000000001 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000080000000000000001 /* UniformTypeIdentifiers.framework */; };
 		A20000090000000000000001 /* CoreAudioKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000090000000000000001 /* CoreAudioKit.framework */; };
+		A30000010000000000000001 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = B10000170000000000000001 /* AppIcon.icns */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -45,6 +45,7 @@
 		B10000140000000000000001 /* NativeBankLoader.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = NativeBankLoader.cpp; path = ../Source/NativeBankLoader.cpp; sourceTree = SOURCE_ROOT; };
 		B10000150000000000000001 /* NativeBankLoader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; name = NativeBankLoader.h; path = ../Source/NativeBankLoader.h; sourceTree = SOURCE_ROOT; };
 		B10000160000000000000001 /* StbVorbisImpl.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = StbVorbisImpl.c; path = ../Source/StbVorbisImpl.c; sourceTree = SOURCE_ROOT; };
+		B10000170000000000000001 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		F10000010000000000000001 /* CoreAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudio.framework; path = System/Library/Frameworks/CoreAudio.framework; sourceTree = SDKROOT; };
 		F10000020000000000000001 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
 		F10000030000000000000001 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
@@ -52,7 +53,6 @@
 		F10000050000000000000001 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		F10000060000000000000001 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		F10000070000000000000001 /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = System/Library/Frameworks/AppKit.framework; sourceTree = SDKROOT; };
-		F10000080000000000000001 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		F10000090000000000000001 /* CoreAudioKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudioKit.framework; path = System/Library/Frameworks/CoreAudioKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -68,12 +68,22 @@
 				A20000050000000000000001 /* WebKit.framework in Frameworks */,
 				A20000060000000000000001 /* Foundation.framework in Frameworks */,
 				A20000070000000000000001 /* AppKit.framework in Frameworks */,
-				A20000080000000000000001 /* UniformTypeIdentifiers.framework in Frameworks */,
 				A20000090000000000000001 /* CoreAudioKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C40000010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A30000010000000000000001 /* AppIcon.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXGroup section */
 		D10000010000000000000001 = {
@@ -104,6 +114,7 @@
 				B10000160000000000000001 /* StbVorbisImpl.c */,
 				B10000060000000000000001 /* WorkestraPiano-Bridging-Header.h */,
 				B10000070000000000000001 /* Info.plist */,
+				B10000170000000000000001 /* AppIcon.icns */,
 			);
 			path = WorkestraPiano;
 			sourceTree = "<group>";
@@ -118,7 +129,6 @@
 				F10000050000000000000001 /* WebKit.framework */,
 				F10000060000000000000001 /* Foundation.framework */,
 				F10000070000000000000001 /* AppKit.framework */,
-				F10000080000000000000001 /* UniformTypeIdentifiers.framework */,
 				F10000090000000000000001 /* CoreAudioKit.framework */,
 			);
 			name = Frameworks;
@@ -141,6 +151,7 @@
 			buildPhases = (
 				C20000010000000000000001 /* Sources */,
 				C10000010000000000000001 /* Frameworks */,
+				C40000010000000000000001 /* Resources */,
 				C30000010000000000000001 /* Sync WebUI Assets */,
 			);
 			buildRules = (
@@ -199,7 +210,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "DEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/WebUI\"\nSRC=\"${PROJECT_DIR}/..\"\nrm -rf \"$DEST\"\nmkdir -p \"$DEST\"\ncp -f \"$SRC/index.html\" \"$DEST/\"\nif [ -f \"$SRC/manifest.json\" ]; then cp -f \"$SRC/manifest.json\" \"$DEST/\"; fi\ncp -R \"$SRC/css\" \"$DEST/css\"\ncp -R \"$SRC/js\" \"$DEST/js\"\nif [ -d \"$SRC/assets\" ]; then cp -R \"$SRC/assets\" \"$DEST/assets\"; fi\n";
+			shellScript = "DEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/WebUI\"\nSRC=\"${PROJECT_DIR}/..\"\nrm -rf \"$DEST\"\nmkdir -p \"$DEST\"\ncp -f \"$SRC/index.html\" \"$DEST/\"\nif [ -f \"$SRC/manifest.json\" ]; then cp -f \"$SRC/manifest.json\" \"$DEST/\"; fi\nif [ -f \"$SRC/public/favicon.ico\" ]; then cp -f \"$SRC/public/favicon.ico\" \"$DEST/\"; fi\nif [ -f \"$SRC/public/apple-touch-icon.png\" ]; then cp -f \"$SRC/public/apple-touch-icon.png\" \"$DEST/\"; fi\ncp -R \"$SRC/css\" \"$DEST/css\"\ncp -R \"$SRC/js\" \"$DEST/js\"\nif [ -d \"$SRC/public/assets\" ]; then cp -R \"$SRC/public/assets\" \"$DEST/assets\"; elif [ -d \"$SRC/assets\" ]; then cp -R \"$SRC/assets\" \"$DEST/assets\"; fi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -238,7 +249,7 @@
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_TESTABILITY = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
-				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MACOSX_DEPLOYMENT_TARGET = 10.15;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -261,7 +272,7 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				GCC_OPTIMIZATION_LEVEL = 3;
-				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MACOSX_DEPLOYMENT_TARGET = 10.15;
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -291,7 +302,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MACOSX_DEPLOYMENT_TARGET = 10.15;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.amostralab.workestrapiano;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -313,12 +324,17 @@
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)",
+					"$(SRCROOT)/../../Source",
+				);
 				INFOPLIST_FILE = WorkestraPiano/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MACOSX_DEPLOYMENT_TARGET = 10.15;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.amostralab.workestrapiano;
 				PRODUCT_NAME = "$(TARGET_NAME)";

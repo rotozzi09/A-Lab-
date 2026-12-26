@@ -136,7 +136,7 @@ final class AudioMidiEngine {
     }
     private var sectionOn: [String: Bool] = ["organ": false, "piano": true, "synth": false, "strings": false]
     private var sectionOctave: [String: Int] = ["organ": 0, "piano": 0, "synth": 0, "strings": 0]
-    private var sectionLevels: [String: Float] = ["organ": 0.85, "piano": 0.85, "synth": 0.85, "strings": 0.85]
+    private var sectionLevels: [String: Float] = ["organ": 0.8, "piano": 0.8, "synth": 0.8, "strings": 0.8]
     private var layerRouting: [String: [String: LayerRouting]] = [
         "organ": ["A": LayerRouting(on: true), "B": LayerRouting(on: false)],
         "piano": ["A": LayerRouting(on: true), "B": LayerRouting(on: false)],
@@ -1445,27 +1445,32 @@ final class AudioMidiEngine {
         }
 
         if midiInputPort == 0 {
-            status = MIDIInputPortCreateWithProtocol(
-                midiClient,
-                "WorkestraInput" as CFString,
-                ._1_0,
-                &midiInputPort
-            ) { [weak self] eventList, srcConnRefCon in
-                guard let self = self else { return }
-                let srcUid: Int32 = srcConnRefCon != nil
-                    ? Int32(bitPattern: UInt32(truncatingIfNeeded: UInt(bitPattern: srcConnRefCon)))
-                    : 0
-                self.handleMIDIEventList(eventList, sourceUID: srcUid)
+            if #available(macOS 11.0, *) {
+                status = MIDIInputPortCreateWithProtocol(
+                    midiClient,
+                    "WorkestraInput" as CFString,
+                    ._1_0,
+                    &midiInputPort
+                ) { [weak self] eventList, srcConnRefCon in
+                    guard let self = self else { return }
+                    let srcUid: Int32 = srcConnRefCon != nil
+                        ? Int32(bitPattern: UInt32(truncatingIfNeeded: UInt(bitPattern: srcConnRefCon)))
+                        : 0
+                    self.handleMIDIEventList(eventList, sourceUID: srcUid)
+                }
+
+                if status == noErr && midiInputPort != 0 {
+                    stateLock.lock()
+                    lastMidiError = nil
+                    midiProtocolMode = "ump-1.0"
+                    stateLock.unlock()
+                } else {
+                    NSLog("WorkestraPiano MIDIInputPortCreateWithProtocol error (%d), falling back to legacy port", status)
+                    midiInputPort = 0
+                }
             }
 
-            if status == noErr && midiInputPort != 0 {
-                stateLock.lock()
-                lastMidiError = nil
-                midiProtocolMode = "ump-1.0"
-                stateLock.unlock()
-            } else {
-                NSLog("WorkestraPiano MIDIInputPortCreateWithProtocol error (%d), falling back to legacy port", status)
-                midiInputPort = 0
+            if midiInputPort == 0 {
                 let legacyStatus = MIDIInputPortCreateWithBlock(
                     midiClient,
                     "WorkestraInput" as CFString,
@@ -1697,13 +1702,15 @@ final class AudioMidiEngine {
 
         let cmd = status & 0xF0
         let msgLen = (cmd == 0xC0 || cmd == 0xD0) ? 2 : 3
-        let word: UInt32 = (0x2 << 28) | (0 << 24) | (UInt32(status) << 16) | (UInt32(data1 & 0x7F) << 8) | UInt32(msgLen == 3 ? (data2 & 0x7F) : 0)
-        var eventList = MIDIEventList()
-        let pkt = MIDIEventListInit(&eventList, ._1_0)
-        var w = word
-        _ = MIDIEventListAdd(&eventList, MemoryLayout<MIDIEventList>.size, pkt, 0, 1, &w)
-        if MIDISendEventList(midiOutputPort, obj, &eventList) == noErr {
-            return true
+        if #available(macOS 11.0, *) {
+            let word: UInt32 = (0x2 << 28) | (0 << 24) | (UInt32(status) << 16) | (UInt32(data1 & 0x7F) << 8) | UInt32(msgLen == 3 ? (data2 & 0x7F) : 0)
+            var eventList = MIDIEventList()
+            let pkt = MIDIEventListInit(&eventList, ._1_0)
+            var w = word
+            _ = MIDIEventListAdd(&eventList, MemoryLayout<MIDIEventList>.size, pkt, 0, 1, &w)
+            if MIDISendEventList(midiOutputPort, obj, &eventList) == noErr {
+                return true
+            }
         }
         var packetList = MIDIPacketList()
         let p = MIDIPacketListInit(&packetList)
@@ -1778,6 +1785,7 @@ final class AudioMidiEngine {
         }
     }
 
+    @available(macOS 11.0, *)
     private func handleMIDIEventList(_ eventList: UnsafePointer<MIDIEventList>, sourceUID: Int32) {
         stateLock.lock()
         midiPacketsReceived += 1
@@ -2508,32 +2516,37 @@ final class AudioMidiEngine {
             return (mask & 0x3) == 0 ? 0.0 : 1.0
         }
 
+        let secGain: (String) -> Float = { sec in
+            let v = self.sectionLevels[sec] ?? 0.8
+            return v * v * 1.4
+        }
+
         let pGainA = (sectionOn["piano"] == true && layerRouting["piano"]?["A"]?.on == true && samplerStates["piano:A"]?.active == true)
-            ? layerGain("piano", "A") * (sectionLevels["piano"] ?? 0.85) * applyStereoRoute(pianoGainA, "pianoA") : 0.0
+            ? layerGain("piano", "A") * secGain("piano") * applyStereoRoute(pianoGainA, "pianoA") : 0.0
         let pGainB = (sectionOn["piano"] == true && layerRouting["piano"]?["B"]?.on == true && samplerStates["piano:B"]?.active == true)
-            ? layerGain("piano", "B") * (sectionLevels["piano"] ?? 0.85) * applyStereoRoute(pianoGainB, "pianoB") : 0.0
+            ? layerGain("piano", "B") * secGain("piano") * applyStereoRoute(pianoGainB, "pianoB") : 0.0
         pianoGainA.outputVolume = pGainA
         pianoGainB.outputVolume = pGainB
 
         let sGainA = (sectionOn["strings"] == true && layerRouting["strings"]?["A"]?.on == true && samplerStates["strings:A"]?.active == true)
-            ? layerGain("strings", "A") * (sectionLevels["strings"] ?? 0.85) * 0.7 : 0.0
+            ? layerGain("strings", "A") * secGain("strings") : 0.0
         let sGainB = (sectionOn["strings"] == true && layerRouting["strings"]?["B"]?.on == true && samplerStates["strings:B"]?.active == true)
-            ? layerGain("strings", "B") * (sectionLevels["strings"] ?? 0.85) * 0.7 : 0.0
+            ? layerGain("strings", "B") * secGain("strings") : 0.0
         stringsGainA.outputVolume = sGainA
         stringsGainB.outputVolume = sGainB
         stringsSectionMixer.outputVolume = applyStereoRoute(stringsSectionMixer, "synthC")
 
         let synSampleVol = (sectionOn["synth"] == true && layerRouting["synth"]?["A"]?.on == true && synthIsSample)
-            ? layerGain("synth", "A") * (sectionLevels["synth"] ?? 0.85) * 0.7 * applyStereoRoute(synthSampleGain, "synthA") : 0.0
+            ? layerGain("synth", "A") * secGain("synth") * applyStereoRoute(synthSampleGain, "synthA") : 0.0
         synthSampleGain.outputVolume = synSampleVol
 
-        let organVol = (sectionOn["organ"] == true) ? (sectionLevels["organ"] ?? 0.85) : 0.0
+        let organVol = (sectionOn["organ"] == true) ? (sectionLevels["organ"] ?? 0.8) : 0.0
         dsp.setSectionLevel("organ", value: Float(organVol))
-        let synthVol = (sectionOn["synth"] == true) ? (sectionLevels["synth"] ?? 0.85) : 0.0
+        let synthVol = (sectionOn["synth"] == true) ? (sectionLevels["synth"] ?? 0.8) : 0.0
         dsp.setSectionLevel("synth", value: Float(synthVol))
-        let pianoVol = (sectionOn["piano"] == true) ? (sectionLevels["piano"] ?? 0.85) : 0.0
+        let pianoVol = (sectionOn["piano"] == true) ? (sectionLevels["piano"] ?? 0.8) : 0.0
         dsp.setSectionLevel("piano", value: Float(pianoVol))
-        let stringsVol = (sectionOn["strings"] == true) ? (sectionLevels["strings"] ?? 0.85) : 0.0
+        let stringsVol = (sectionOn["strings"] == true) ? (sectionLevels["strings"] ?? 0.8) : 0.0
         dsp.setSectionLevel("strings", value: Float(stringsVol))
     }
 
@@ -2854,91 +2867,41 @@ final class AudioMidiEngine {
     private func applyFX(payload: [String: Any]) {
         let param = payload["param"] as? String ?? ""
         let val = (payload["value"] as? NSNumber)?.doubleValue ?? 0.0
+        let strVal = payload["value"] as? String
+        let sec = payload["section"] as? String
+        let layer = payload["layer"] as? String
+
+        // Keep legacy AVAudioEngine FX units bypassed so MasterFxChain processes ALL timbres once in both stereo and discrete modes
+        masterEQ.bypass = true
+        delayUnit.bypass = true
+        reverbUnit.bypass = true
+
         switch param {
         case "master":
             masterVolume = Float(val * val * 1.2)
             engine.mainMixerNode.outputVolume = masterVolume
-        case "bass":
-            masterEQ.bands[0].gain = Float((val - 0.5) * 30.0)
-            masterEQ.bypass = abs(masterEQ.bands[0].gain) < 0.05 && abs(masterEQ.bands[1].gain) < 0.05 && abs(masterEQ.bands[2].gain) < 0.05
-        case "mid":
-            masterEQ.bands[1].gain = Float((val - 0.5) * 24.0)
-            masterEQ.bypass = abs(masterEQ.bands[0].gain) < 0.05 && abs(masterEQ.bands[1].gain) < 0.05 && abs(masterEQ.bands[2].gain) < 0.05
-        case "treble":
-            masterEQ.bands[2].gain = Float((val - 0.5) * 30.0)
-            masterEQ.bypass = abs(masterEQ.bands[0].gain) < 0.05 && abs(masterEQ.bands[1].gain) < 0.05 && abs(masterEQ.bands[2].gain) < 0.05
-        case "delay":
-            let wet = Float(max(0.0, min(100.0, val * 70.0)))
-            delayUnit.wetDryMix = wet
-            delayUnit.bypass = wet <= 0.01
-        case "delayTime":
-            delayUnit.delayTime = 0.08 + val * 0.92
-        case "delayFeedback":
-            delayUnit.feedback = Float(max(-100.0, min(95.0, val * 88.0)))
-        case "delayMode":
-            let m = payload["value"] as? String ?? "pingpong"
-            delayUnit.lowPassCutoff = (m == "tape") ? 2500 : 3800
-        case "reverb":
-            let wet = Float(max(0.0, min(100.0, val * 65.0)))
-            reverbUnit.wetDryMix = wet
-            reverbUnit.bypass = wet <= 0.01
-        case "reverbType":
-            let t = payload["value"] as? String ?? "stage"
-            switch t {
-            case "room": reverbUnit.loadFactoryPreset(.smallRoom)
-            case "hall": reverbUnit.loadFactoryPreset(.largeHall)
-            case "plate": reverbUnit.loadFactoryPreset(.plate)
-            case "spring": reverbUnit.loadFactoryPreset(.mediumRoom)
-            default: reverbUnit.loadFactoryPreset(.mediumHall)
-            }
-        case "reverbTone":
-            // AVAudioUnitReverb exposes wetDryMix; tone shaping via master highShelf tint if desired
-            break
+        case "bass", "mid", "treble", "comp", "chorus",
+             "delay", "delayTime", "delayFeedback", "delayMode",
+             "reverb", "reverbType", "reverbSize", "reverbTone",
+             "mod1Type", "mod1Rate", "mod1Amount", "modSend",
+             "ampType", "ampDrive", "timbre":
+            dsp.setFxParam(param, numberValue: val, stringValue: strVal, section: sec, layer: layer)
         case "stringsCutoff":
-            let layer = payload["layer"] as? String ?? "A"
+            dsp.setFxParam(param, numberValue: val, stringValue: strVal, section: sec, layer: layer ?? "A")
             let hz = Float(min(20000.0, 80.0 * pow(2.0, val * 8.0)))
-            if layer == "B" {
+            if (layer ?? "A") == "B" {
                 stringsFilterB.bands[0].frequency = hz
                 stringsFilterB.bypass = hz >= 19500.0
             } else {
                 stringsFilterA.bands[0].frequency = hz
                 stringsFilterA.bypass = hz >= 19500.0
             }
-        case "timbre":
-            let mode = Int(val)
-            let band = pianoTimbreEQ.bands[0]
-            switch mode {
-            case 1:
-                band.filterType = .highShelf
-                band.frequency = 2500
-                band.gain = -9
-                band.bypass = false
-                pianoTimbreEQ.bypass = false
-            case 2:
-                band.filterType = .parametric
-                band.frequency = 1600
-                band.bandwidth = 1.1
-                band.gain = 5
-                band.bypass = false
-                pianoTimbreEQ.bypass = false
-            case 3:
-                band.filterType = .highShelf
-                band.frequency = 3800
-                band.gain = 7
-                band.bypass = false
-                pianoTimbreEQ.bypass = false
-            default:
-                band.bypass = true
-                pianoTimbreEQ.bypass = true
-            }
         case "sectionLevel":
-            let sec = payload["section"] as? String ?? "piano"
-            let g = Float(val * val * 1.4)
-            sectionLevels[sec] = g
-            dsp.setSectionLevel(sec, value: Float(val))
+            let secName = sec ?? "piano"
+            sectionLevels[secName] = Float(max(0.0, min(1.0, val)))
             updateSectionGains()
         case "perfMode":
-            let studio = (payload["value"] as? String) == "studio"
+            let studio = strVal == "studio"
             dsp.setPerfModeStudio(studio)
         default:
             break

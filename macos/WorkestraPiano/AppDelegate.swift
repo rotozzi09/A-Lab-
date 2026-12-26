@@ -1,6 +1,5 @@
 import Cocoa
 import WebKit
-import UniformTypeIdentifiers
 #if canImport(CoreAudioKit)
 import CoreAudioKit
 #endif
@@ -49,6 +48,7 @@ final class WebUIURLSchemeHandler: NSObject, WKURLSchemeHandler {
         case "wasm": mime = "application/wasm"
         case "png": mime = "image/png"
         case "jpg", "jpeg": mime = "image/jpeg"
+        case "ico": mime = "image/x-icon"
         case "svg": mime = "image/svg+xml"
         case "wav": mime = "audio/wav"
         default: mime = "application/octet-stream"
@@ -273,7 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         panel.allowsMultipleSelection = true
         panel.title = "Selecionar timbres para \(module.capitalized)"
         let exts = ["sf2", "npno", "nsmp", "nsmp3", "nsmp4", "svz", "wav"]
-        panel.allowedContentTypes = exts.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedFileTypes = exts
         panel.beginSheetModal(for: window) { response in
             guard response == .OK else {
                 self.resolveRequest(reqId: reqId, ok: true, data: [], error: nil)
@@ -299,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         panel.allowsMultipleSelection = false
         panel.title = "Selecionar amostra de áudio para o Pad"
         let exts = ["wav", "aif", "aiff", "mp3", "m4a", "aac", "flac", "caf"]
-        panel.allowedContentTypes = exts.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedFileTypes = exts
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else {
                 self.resolveRequest(reqId: reqId, ok: true, data: nil, error: nil)
@@ -322,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         panel.allowsMultipleSelection = false
         panel.title = "Selecionar timbre para os Pads"
         let exts = ["sf2", "npno", "nsmp", "nsmp3", "nsmp4", "svz", "wav", "aif", "aiff", "mp3", "m4a", "aac", "flac", "caf"]
-        panel.allowedContentTypes = exts.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedFileTypes = exts
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else {
                 self.resolveRequest(reqId: reqId, ok: true, data: nil, error: nil)

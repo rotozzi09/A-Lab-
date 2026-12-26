@@ -853,7 +853,6 @@ const pianoLoading = { A: null, B: null };
 
 async function selectPiano(i, L = "A", { preserveState = false } = {}) {
   const seq = ++pianoReqSeq[L];
-  if (!preserveState) allNotesOff();
   if (i < 0) {
     pianoLoading[L] = null;
     pianoOf(L).unload?.();
@@ -1487,7 +1486,6 @@ function renderStringsList() {
 
 async function selectStrings(i, L = "A", { preserveState = false } = {}) {
   const seq = ++stringsReqSeq[L];
-  if (!preserveState) allNotesOff();
   if (i < 0) {
     stringsLoadingState[L] = null;
     stringsOf(L).unload?.();
@@ -1732,7 +1730,6 @@ function recall(rawProgram) {
   const p = cloneData(rawProgram);
   isRecalling = true;
   try {
-    allNotesOff();
     if (state.sustain) setSustain(false);
 
     // 1. Restaura todos os knobs e faders (com fallback limpo ao padrão)

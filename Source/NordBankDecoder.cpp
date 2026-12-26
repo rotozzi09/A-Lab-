@@ -441,7 +441,9 @@ std::shared_ptr<const Sf2Bank> parseNpnoBody(const std::string& sourceId,
                 ? 2.4f
                 : std::clamp(0.08f + static_cast<float>(st.noteOffFade) * 0.008f, 0.06f, 1.4f);
 
-            const auto [velLo, velHi] = rootVelRanges[mappedRoot][li];
+            const auto& velRange = rootVelRanges[mappedRoot][li];
+            const int velLo = velRange.first;
+            const int velHi = velRange.second;
             const uint32_t frameLen = st.pcmEndL - st.pcmStartL;
             const bool hasLoop = (st.loopLen >= 8 && st.loopStart + st.loopLen <= frameLen);
 

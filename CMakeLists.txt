@@ -154,6 +154,15 @@ if(WIN32 AND NORD_BUILD_WINDOWS_APP)
         COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/js"
             "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/js"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/public/favicon.ico"
+            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/favicon.ico"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/public/apple-touch-icon.png"
+            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/apple-touch-icon.png"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/public/assets"
+            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/assets"
     )
 endif()
 

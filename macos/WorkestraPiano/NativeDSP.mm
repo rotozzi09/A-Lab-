@@ -19,6 +19,7 @@
 #include "../../Source/Sf2Engine.h"
 #include "../../Source/SfzParser.h"
 #include "../../Source/NativeBankLoader.h"
+#include "../../Source/MasterFxChain.h"
 
 namespace {
 
@@ -1455,6 +1456,13 @@ struct DspBusRoute {
     std::vector<float> _bufSf2StringsR;
     std::vector<float> _bufSf2StringsBL;
     std::vector<float> _bufSf2StringsBR;
+    nord::MasterFxChain _fx;
+    std::vector<float> _bufModSendL;
+    std::vector<float> _bufModSendR;
+    std::vector<float> _bufFxMixL;
+    std::vector<float> _bufFxMixR;
+    std::vector<float> _bufFxDryL;
+    std::vector<float> _bufFxDryR;
 }
 
 - (instancetype)initWithSampleRate:(double)sampleRate {
@@ -1463,8 +1471,8 @@ struct DspBusRoute {
         _lock = OS_UNFAIR_LOCK_INIT;
         _sampleRate = sampleRate > 0 ? sampleRate : 44100.0;
         _studioMode = false;
-        _synthSectionLevel = 0.85f;
-        _organSectionLevel = 0.85f;
+        _synthSectionLevel = 0.896f;
+        _organSectionLevel = 0.896f;
         _outputChannelMask = 0xFFFFFFFFu;
         constexpr size_t kMaxScratch = 4096;
         _bufSynthAL.assign(kMaxScratch, 0.0f);
@@ -1500,8 +1508,8 @@ struct DspBusRoute {
         _synthA.params = {SynthOscType::Sawtooth, 0.3f, 0.55f, 0.2f, 0.4f, 0.05f, 0.4f, 0.7f, 0.3f, 0.0f, 0.0f, 1.0f};
         _synthB.params = {SynthOscType::Supersaw, 0.4f, 0.45f, 0.1f, 0.2f, 0.3f, 0.5f, 0.8f, 0.5f, 0.0f, 0.0f, 1.0f};
 
-        _pianoSectionLevel = 0.85f;
-        _stringsSectionLevel = 0.85f;
+        _pianoSectionLevel = 0.896f;
+        _stringsSectionLevel = 0.896f;
         _pianoLayerLevelA = 1.0f;
         _pianoLayerLevelB = 1.0f;
         _synthLayerLevelA = 1.0f;
@@ -1522,6 +1530,13 @@ struct DspBusRoute {
         _bufSf2StringsR.assign(kMaxScratch, 0.0f);
         _bufSf2StringsBL.assign(kMaxScratch, 0.0f);
         _bufSf2StringsBR.assign(kMaxScratch, 0.0f);
+        _bufModSendL.assign(kMaxScratch, 0.0f);
+        _bufModSendR.assign(kMaxScratch, 0.0f);
+        _bufFxMixL.assign(kMaxScratch, 0.0f);
+        _bufFxMixR.assign(kMaxScratch, 0.0f);
+        _bufFxDryL.assign(kMaxScratch, 0.0f);
+        _bufFxDryR.assign(kMaxScratch, 0.0f);
+        _fx.prepare(_sampleRate);
         _sf2Pool.reset();
         _sf2Pool.setMaxActiveVoices(80);
         _bankLoader.setAudioFileDecoder(decodeAudioFileWithCoreAudio);
@@ -1533,6 +1548,7 @@ struct DspBusRoute {
     os_unfair_lock_lock(&_lock);
     _sampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
     _organ.recomputeAllGains(_studioMode);
+    _fx.prepare(_sampleRate);
     os_unfair_lock_unlock(&_lock);
 }
 
@@ -1760,7 +1776,7 @@ struct DspBusRoute {
     _bankSlots[idx].bank = res.bank;
     _bankSlots[idx].bankNum = chosenBank;
     _bankSlots[idx].presetNum = chosenPreset;
-    _sf2Pool.stopSection(static_cast<nord::Sf2SectionKind>(idx));
+    _sf2Pool.releaseSection(static_cast<nord::Sf2SectionKind>(idx));
     _sf2Pool.reclaimRetiredBanks(freed);
     if (outBank) *outBank = _bankSlots[idx].bankNum;
     if (outPreset) *outPreset = _bankSlots[idx].presetNum;
@@ -1768,7 +1784,7 @@ struct DspBusRoute {
     // oldBank & freed released outside real-time lock
 }
 
-- (NSDictionary<NSString *, id> *)loadNativeBankSync(fromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset {
+- (NSDictionary<NSString *, id> *)loadNativeBankSyncFromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset {
     const std::string stdPath = path ? std::string([path UTF8String]) : std::string();
     const nord::NativeLoadResult res = _bankLoader.loadFromPath(stdPath);
     const int idx = sectionIndexFromSlot(slot);
@@ -1805,7 +1821,7 @@ struct DspBusRoute {
     std::shared_ptr<const nord::Sf2Bank> oldBank;
     std::array<std::shared_ptr<const nord::Sf2Bank>, nord::Sf2VoicePool::kRetiredCapacity> freed{};
     os_unfair_lock_lock(&_lock);
-    _sf2Pool.stopSection(static_cast<nord::Sf2SectionKind>(idx));
+    _sf2Pool.releaseSection(static_cast<nord::Sf2SectionKind>(idx));
     oldBank = std::move(_bankSlots[idx].bank);
     _bankSlots[idx].bankNum = 0;
     _bankSlots[idx].presetNum = 0;
@@ -1899,7 +1915,7 @@ struct DspBusRoute {
     std::array<std::shared_ptr<const nord::Sf2Bank>, nord::Sf2VoicePool::kRetiredCapacity> freed{};
     os_unfair_lock_lock(&_lock);
     _bankSlots[idx].sustainDown = false;
-    _sf2Pool.stopSection(static_cast<nord::Sf2SectionKind>(idx));
+    _sf2Pool.releaseSection(static_cast<nord::Sf2SectionKind>(idx));
     _sf2Pool.reclaimRetiredBanks(freed);
     os_unfair_lock_unlock(&_lock);
 }
@@ -1932,6 +1948,38 @@ struct DspBusRoute {
 - (void)setOutputChannelMask:(uint32_t)mask {
     os_unfair_lock_lock(&_lock);
     _outputChannelMask = mask;
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (void)setFxParam:(NSString *)param numberValue:(double)value stringValue:(nullable NSString *)strValue section:(nullable NSString *)section layer:(nullable NSString *)layer {
+    if (!param) return;
+    const std::string p = [param UTF8String];
+    const std::string s = strValue ? std::string([strValue UTF8String]) : std::string();
+    const std::string sec = section ? std::string([section UTF8String]) : std::string();
+    const float v = static_cast<float>(value);
+    const int layerIdx = (layer && [layer isEqualToString:@"B"]) ? 1 : 0;
+    os_unfair_lock_lock(&_lock);
+    if (p == "bass") _fx.setBass(v);
+    else if (p == "mid") _fx.setMid(v);
+    else if (p == "treble") _fx.setTreble(v);
+    else if (p == "comp") _fx.setComp(v);
+    else if (p == "chorus") _fx.setChorus(v);
+    else if (p == "delay") _fx.setDelay(v);
+    else if (p == "delayTime") _fx.setDelayTime(v);
+    else if (p == "delayFeedback") _fx.setDelayFeedback(v);
+    else if (p == "delayMode") _fx.setDelayMode(s);
+    else if (p == "reverb") _fx.setReverb(v);
+    else if (p == "reverbSize") _fx.setReverbSize(v);
+    else if (p == "reverbTone") _fx.setReverbTone(v);
+    else if (p == "reverbType") _fx.setReverbType(s);
+    else if (p == "mod1Type") _fx.setMod1Type(s);
+    else if (p == "mod1Rate") _fx.setMod1Rate(v);
+    else if (p == "mod1Amount") _fx.setMod1Amount(v);
+    else if (p == "modSend") _fx.setModSend(nord::MasterFxChain::sectionFromName(sec), v);
+    else if (p == "ampType") _fx.setAmpType(nord::MasterFxChain::sectionFromName(sec), s);
+    else if (p == "ampDrive") _fx.setAmpDrive(nord::MasterFxChain::sectionFromName(sec), v);
+    else if (p == "stringsCutoff") _fx.setStringsCutoff(layerIdx, v);
+    else if (p == "timbre") _fx.setPianoTimbre(static_cast<int>(std::llround(value)));
     os_unfair_lock_unlock(&_lock);
 }
 
@@ -2026,6 +2074,10 @@ static inline void mixBusToABL(AudioBufferList *abl,
     std::memset(_bufSf2StringsR.data(), 0, bytes);
     std::memset(_bufSf2StringsBL.data(), 0, bytes);
     std::memset(_bufSf2StringsBR.data(), 0, bytes);
+    std::memset(_bufModSendL.data(), 0, bytes);
+    std::memset(_bufModSendR.data(), 0, bytes);
+    std::memset(_bufFxMixL.data(), 0, bytes);
+    std::memset(_bufFxMixR.data(), 0, bytes);
 
     const double sr = sampleRate > 0 ? sampleRate : _sampleRate;
     const DspBusRoute rOrg = _routeOrgan;
@@ -2086,26 +2138,102 @@ static inline void mixBusToABL(AudioBufferList *abl,
     _sf2Pool.renderSplit(sf2Buses, sf2Params, nFrames);
     _contPad.render(_bufPadL.data(), _bufPadR.data(), nFrames, sr);
     _chime.render(_bufChimeL.data(), _bufChimeR.data(), nFrames, sr);
-    os_unfair_lock_unlock(&_lock);
 
-    mixBusToABL(abl, bufCount, nFrames, _bufSynthAL.data(), _bufSynthAR.data(), rSynA, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufSynthBL.data(), _bufSynthBR.data(), rSynB, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufSf2OrganL.data(), _bufSf2OrganR.data(), rOrg, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufSf2PianoAL.data(), _bufSf2PianoAR.data(), rPnoA, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufSf2PianoBL.data(), _bufSf2PianoBR.data(), rPnoB, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufSf2SynthAL.data(), _bufSf2SynthAR.data(), rSynA, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufSf2SynthBL.data(), _bufSf2SynthBR.data(), rSynB, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufSf2StringsL.data(), _bufSf2StringsR.data(), rStr, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufSf2StringsBL.data(), _bufSf2StringsBR.data(), rStr, mask);
-    if (splitRotary) {
-        mixBusToABL(abl, bufCount, nFrames, _bufOrganL.data(), _bufOrganR.data(), rOrg, mask);
-        mixBusToABL(abl, bufCount, nFrames, _bufRotaryL.data(), _bufRotaryR.data(), rRot, mask);
+    // Inline per-section FX (Piano Timbre EQ, Strings Cutoff A/B, Amp/Drive, Mod1 sends)
+    _fx.processPianoTimbre(_bufSf2PianoAL.data(), _bufSf2PianoAR.data(), nFrames);
+    _fx.processPianoTimbre(_bufSf2PianoBL.data(), _bufSf2PianoBR.data(), nFrames);
+    _fx.processStringsFilter(0, _bufSf2StringsL.data(), _bufSf2StringsR.data(), nFrames);
+    _fx.processStringsFilter(1, _bufSf2StringsBL.data(), _bufSf2StringsBR.data(), nFrames);
+
+    _fx.processSectionAmp(nord::MasterFxChain::SecOrgan, _bufOrganL.data(), _bufOrganR.data(), nFrames);
+    _fx.processSectionAmp(nord::MasterFxChain::SecOrgan, _bufSf2OrganL.data(), _bufSf2OrganR.data(), nFrames);
+    _fx.processSectionAmp(nord::MasterFxChain::SecPiano, _bufSf2PianoAL.data(), _bufSf2PianoAR.data(), nFrames);
+    _fx.processSectionAmp(nord::MasterFxChain::SecPiano, _bufSf2PianoBL.data(), _bufSf2PianoBR.data(), nFrames);
+    _fx.processSectionAmp(nord::MasterFxChain::SecSynthA, _bufSynthAL.data(), _bufSynthAR.data(), nFrames);
+    _fx.processSectionAmp(nord::MasterFxChain::SecSynthA, _bufSf2SynthAL.data(), _bufSf2SynthAR.data(), nFrames);
+    _fx.processSectionAmp(nord::MasterFxChain::SecSynthB, _bufSynthBL.data(), _bufSynthBR.data(), nFrames);
+    _fx.processSectionAmp(nord::MasterFxChain::SecSynthB, _bufSf2SynthBL.data(), _bufSf2SynthBR.data(), nFrames);
+    _fx.processSectionAmp(nord::MasterFxChain::SecStringsA, _bufSf2StringsL.data(), _bufSf2StringsR.data(), nFrames);
+    _fx.processSectionAmp(nord::MasterFxChain::SecStringsB, _bufSf2StringsBL.data(), _bufSf2StringsBR.data(), nFrames);
+
+    _fx.accumulateModSend(nord::MasterFxChain::SecOrgan, _bufOrganL.data(), _bufOrganR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+    _fx.accumulateModSend(nord::MasterFxChain::SecOrgan, _bufSf2OrganL.data(), _bufSf2OrganR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+    _fx.accumulateModSend(nord::MasterFxChain::SecPiano, _bufSf2PianoAL.data(), _bufSf2PianoAR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+    _fx.accumulateModSend(nord::MasterFxChain::SecPiano, _bufSf2PianoBL.data(), _bufSf2PianoBR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+    _fx.accumulateModSend(nord::MasterFxChain::SecSynthA, _bufSynthAL.data(), _bufSynthAR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+    _fx.accumulateModSend(nord::MasterFxChain::SecSynthA, _bufSf2SynthAL.data(), _bufSf2SynthAR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+    _fx.accumulateModSend(nord::MasterFxChain::SecSynthB, _bufSynthBL.data(), _bufSynthBR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+    _fx.accumulateModSend(nord::MasterFxChain::SecSynthB, _bufSf2SynthBL.data(), _bufSf2SynthBR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+    _fx.accumulateModSend(nord::MasterFxChain::SecStringsA, _bufSf2StringsL.data(), _bufSf2StringsR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+    _fx.accumulateModSend(nord::MasterFxChain::SecStringsB, _bufSf2StringsBL.data(), _bufSf2StringsBR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+
+    // Master FX sum & process (Mod1 -> Chorus -> Compressor -> 3-Band EQ -> Delay -> Reverb)
+    const bool allMainStereo =
+        (rOrg.leftCh == 0 && rOrg.rightCh == 1 && !rOrg.mono && !rOrg.muted) &&
+        (rRot.leftCh == 0 && rRot.rightCh == 1 && !rRot.mono && !rRot.muted) &&
+        (rSynA.leftCh == 0 && rSynA.rightCh == 1 && !rSynA.mono && !rSynA.muted) &&
+        (rSynB.leftCh == 0 && rSynB.rightCh == 1 && !rSynB.mono && !rSynB.muted) &&
+        (rPnoA.leftCh == 0 && rPnoA.rightCh == 1 && !rPnoA.mono && !rPnoA.muted) &&
+        (rPnoB.leftCh == 0 && rPnoB.rightCh == 1 && !rPnoB.mono && !rPnoB.muted) &&
+        (rStr.leftCh == 0 && rStr.rightCh == 1 && !rStr.mono && !rStr.muted);
+
+    if (allMainStereo) {
+        for (int i = 0; i < nFrames; ++i) {
+            _bufFxMixL[i] = _bufSynthAL[i] + _bufSynthBL[i] + _bufSf2OrganL[i] +
+                            _bufSf2PianoAL[i] + _bufSf2PianoBL[i] + _bufSf2SynthAL[i] +
+                            _bufSf2SynthBL[i] + _bufSf2StringsL[i] + _bufSf2StringsBL[i] +
+                            _bufOrganL[i] + _bufPadL[i] + _bufChimeL[i];
+            _bufFxMixR[i] = _bufSynthAR[i] + _bufSynthBR[i] + _bufSf2OrganR[i] +
+                            _bufSf2PianoAR[i] + _bufSf2PianoBR[i] + _bufSf2SynthAR[i] +
+                            _bufSf2SynthBR[i] + _bufSf2StringsR[i] + _bufSf2StringsBR[i] +
+                            _bufOrganR[i] + _bufPadR[i] + _bufChimeR[i];
+        }
+        _fx.processMaster(_bufFxMixL.data(), _bufFxMixR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+        os_unfair_lock_unlock(&_lock);
+        DspBusRoute mainRoute{0, 1, false, false};
+        mixBusToABL(abl, bufCount, nFrames, _bufFxMixL.data(), _bufFxMixR.data(), mainRoute, mask);
     } else {
-        mixBusToABL(abl, bufCount, nFrames, _bufOrganL.data(), _bufOrganR.data(), rOrg, mask);
+        // Discrete multi-channel routing: route dry stems to their assigned channels and wet-only FX return to main 1/2
+        for (int i = 0; i < nFrames; ++i) {
+            const float sumL = _bufSynthAL[i] + _bufSynthBL[i] + _bufSf2OrganL[i] +
+                               _bufSf2PianoAL[i] + _bufSf2PianoBL[i] + _bufSf2SynthAL[i] +
+                               _bufSf2SynthBL[i] + _bufSf2StringsL[i] + _bufSf2StringsBL[i] +
+                               _bufOrganL[i] + (splitRotary ? _bufRotaryL[i] : 0.0f) + _bufPadL[i];
+            const float sumR = _bufSynthAR[i] + _bufSynthBR[i] + _bufSf2OrganR[i] +
+                               _bufSf2PianoAR[i] + _bufSf2PianoBR[i] + _bufSf2SynthAR[i] +
+                               _bufSf2SynthBR[i] + _bufSf2StringsR[i] + _bufSf2StringsBR[i] +
+                               _bufOrganR[i] + (splitRotary ? _bufRotaryR[i] : 0.0f) + _bufPadR[i];
+            _bufFxDryL[i] = sumL;
+            _bufFxDryR[i] = sumR;
+            _bufFxMixL[i] = sumL;
+            _bufFxMixR[i] = sumR;
+        }
+        _fx.processMaster(_bufFxMixL.data(), _bufFxMixR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+        for (int i = 0; i < nFrames; ++i) {
+            _bufFxMixL[i] -= _bufFxDryL[i];
+            _bufFxMixR[i] -= _bufFxDryR[i];
+        }
+        os_unfair_lock_unlock(&_lock);
+        mixBusToABL(abl, bufCount, nFrames, _bufSynthAL.data(), _bufSynthAR.data(), rSynA, mask);
+        mixBusToABL(abl, bufCount, nFrames, _bufSynthBL.data(), _bufSynthBR.data(), rSynB, mask);
+        mixBusToABL(abl, bufCount, nFrames, _bufSf2OrganL.data(), _bufSf2OrganR.data(), rOrg, mask);
+        mixBusToABL(abl, bufCount, nFrames, _bufSf2PianoAL.data(), _bufSf2PianoAR.data(), rPnoA, mask);
+        mixBusToABL(abl, bufCount, nFrames, _bufSf2PianoBL.data(), _bufSf2PianoBR.data(), rPnoB, mask);
+        mixBusToABL(abl, bufCount, nFrames, _bufSf2SynthAL.data(), _bufSf2SynthAR.data(), rSynA, mask);
+        mixBusToABL(abl, bufCount, nFrames, _bufSf2SynthBL.data(), _bufSf2SynthBR.data(), rSynB, mask);
+        mixBusToABL(abl, bufCount, nFrames, _bufSf2StringsL.data(), _bufSf2StringsR.data(), rStr, mask);
+        mixBusToABL(abl, bufCount, nFrames, _bufSf2StringsBL.data(), _bufSf2StringsBR.data(), rStr, mask);
+        if (splitRotary) {
+            mixBusToABL(abl, bufCount, nFrames, _bufOrganL.data(), _bufOrganR.data(), rOrg, mask);
+            mixBusToABL(abl, bufCount, nFrames, _bufRotaryL.data(), _bufRotaryR.data(), rRot, mask);
+        } else {
+            mixBusToABL(abl, bufCount, nFrames, _bufOrganL.data(), _bufOrganR.data(), rOrg, mask);
+        }
+        DspBusRoute mainRoute{0, 1, false, false};
+        mixBusToABL(abl, bufCount, nFrames, _bufPadL.data(), _bufPadR.data(), mainRoute, mask);
+        mixBusToABL(abl, bufCount, nFrames, _bufChimeL.data(), _bufChimeR.data(), mainRoute, mask);
+        mixBusToABL(abl, bufCount, nFrames, _bufFxMixL.data(), _bufFxMixR.data(), mainRoute, mask);
     }
-    DspBusRoute mainRoute{0, 1, false, false};
-    mixBusToABL(abl, bufCount, nFrames, _bufPadL.data(), _bufPadR.data(), mainRoute, mask);
-    mixBusToABL(abl, bufCount, nFrames, _bufChimeL.data(), _bufChimeR.data(), mainRoute, mask);
 
     float peak = 0.0f;
     for (int b = 0; b < std::min(2, bufCount); ++b) {

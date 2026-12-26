@@ -110,10 +110,43 @@ int main() {
     pool.reclaimRetiredBanks();
 
     std::vector<float> hostL(kFrames, 0.0f), hostR(kFrames, 0.0f);
+    host.organNoteOn(0, 60);
+    host.setFxParam("delay", 0.5f);
+    host.setFxParam("delayTime", 0.0f);
+    host.setFxParam("reverb", 0.5f);
+    host.setFxParam("reverbType", 0.0f, "hall");
+    host.setFxParam("reverbSize", 0.7f);
+    host.setFxParam("reverbTone", 0.6f);
+    host.setFxParam("stringsCutoff", 0.4f, "", "", "A");
+    host.setFxParam("master", 0.8f);
     host.renderStereo(hostL.data(), hostR.data(), kFrames, kSampleRate);
+    float peakOrgan = 0.0f;
+    for (int i = 0; i < kFrames; ++i) {
+        peakOrgan = std::max(peakOrgan, std::fabs(hostL[i]));
+    }
+    if (peakOrgan <= 1e-4f) {
+        std::cerr << "Organ render produced silence: " << peakOrgan << "\n";
+        return 3;
+    }
+
+    // Verify delay & reverb tails ring after organ note stops
+    host.organAllOff();
+    float peakTail = 0.0f;
+    for (int block = 0; block < 40; ++block) {
+        host.renderStereo(hostL.data(), hostR.data(), kFrames, kSampleRate);
+        if (block >= 15) {
+            for (int i = 0; i < kFrames; ++i) peakTail = std::max(peakTail, std::fabs(hostL[i]));
+        }
+    }
+    if (peakTail <= 1e-5f) {
+        std::cerr << "MasterFxChain delay/reverb tail produced silence: " << peakTail << "\n";
+        return 4;
+    }
     host.reclaimRetiredBanks();
 
     std::cout << "WorkestraAudioCheck OK (pianoA=" << peakPianoA
-              << ", stringsB=" << peakStringsB << ")\n";
+              << ", stringsB=" << peakStringsB
+              << ", organ=" << peakOrgan
+              << ", fxTail=" << peakTail << ")\n";
     return 0;
 }

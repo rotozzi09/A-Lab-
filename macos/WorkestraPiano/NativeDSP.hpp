@@ -52,7 +52,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Native C++ multi-format bank loader & voice pool (SF2/SF3/SFZ/NPNO/NSMP/WAV/AIFF/FLAC/OGG/MP3)
 // slot: @"piano:A", @"piano:B", @"strings:A", @"strings:B", @"synth:A", @"synth:B", @"organ:A"
-- (NSDictionary<NSString *, id> *)loadNativeBankSync(fromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset;
+- (NSDictionary<NSString *, id> *)loadNativeBankSyncFromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset;
 - (void)loadNativeBankAsyncFromPath:(NSString *)path slot:(NSString *)slot bank:(int)bank preset:(int)preset completion:(void (^)(NSDictionary<NSString *, id> *result))completion;
 - (void)unloadNativeBankSlot:(NSString *)slot;
 - (BOOL)hasNativeBankSlot:(NSString *)slot;
@@ -69,6 +69,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Routing & channel mask (real-time safe)
 - (void)setDspRoute:(NSString *)instrument leftChannel:(int)chL rightChannel:(int)chR mono:(BOOL)mono muted:(BOOL)muted;
 - (void)setOutputChannelMask:(uint32_t)mask;
+
+// Shared C++17 Master & per-section FX chain
+- (void)setFxParam:(NSString *)param numberValue:(double)value stringValue:(nullable NSString *)strValue section:(nullable NSString *)section layer:(nullable NSString *)layer;
 
 // Real-time stereo & multi-channel render (safe for CoreAudio IO thread)
 - (void)renderLeft:(float *)left right:(float *)right frameCount:(int)frames sampleRate:(double)sampleRate;

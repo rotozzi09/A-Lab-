@@ -552,7 +552,7 @@ html[data-ws-color="lightblue"] {
 .swatch.white {
   background:
     radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.5) 0%, transparent 55%, rgba(15, 23, 42, 0.3) 100%),
-    url("/assets/aistudio/white_linen.jpg") center / 40px auto repeat #f1f5f9;
+    url("../assets/aistudio/white_linen.jpg") center / 40px auto repeat #f1f5f9;
 }
 .ws-color-menu button.on .swatch.white {
   box-shadow: 0 0 8px #38bdf8, inset -1px -1px 2px rgba(0,0,0,0.45), inset 1px 1px 2px #fff;
@@ -561,7 +561,7 @@ html[data-ws-color="lightblue"] {
 .swatch.gray {
   background:
     radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.45) 0%, rgba(110, 115, 122, 0.25) 55%, rgba(0, 0, 0, 0.72) 100%),
-    url("/assets/aistudio/image_d10c8c61.png") center / 28px 28px;
+    url("../assets/aistudio/image_d10c8c61.png") center / 28px 28px;
 }
 .ws-color-menu button.on .swatch.gray {
   box-shadow: 0 0 8px #cbd5e1, inset -1px -1px 2px rgba(0,0,0,0.6), inset 1px 1px 2px #fff;
@@ -570,7 +570,7 @@ html[data-ws-color="lightblue"] {
 .swatch.camo {
   background:
     radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.25) 0%, transparent 55%, rgba(0, 0, 0, 0.58) 100%),
-    url("/assets/aistudio/image_afb2f480.png") center / 30px 30px;
+    url("../assets/aistudio/image_afb2f480.png") center / 30px 30px;
 }
 .ws-color-menu button.on .swatch.camo {
   box-shadow: 0 0 8px #a3b86c, inset -1px -1px 2px rgba(0,0,0,0.6), inset 1px 1px 2px #e8f0c8;
@@ -588,7 +588,7 @@ html[data-ws-color="lightblue"] {
 .swatch.rabisco {
   background:
     radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.3) 0%, transparent 55%, rgba(0, 0, 0, 0.65) 100%),
-    url("/assets/aistudio/image_e8296e15.png") center / cover no-repeat;
+    url("../assets/aistudio/image_e8296e15.png") center / cover no-repeat;
 }
 .ws-color-menu button.on .swatch.rabisco {
   box-shadow: 0 0 8px #00e5ff, inset -1px -1px 2px rgba(0,0,0,0.6), inset 1px 1px 2px #fff;
@@ -597,7 +597,7 @@ html[data-ws-color="lightblue"] {
 .swatch.fogo {
   background:
     radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.3) 0%, transparent 55%, rgba(0, 0, 0, 0.65) 100%),
-    url("/assets/aistudio/image_f6e84f60.png") center / cover no-repeat;
+    url("../assets/aistudio/image_f6e84f60.png") center / cover no-repeat;
 }
 .ws-color-menu button.on .swatch.fogo {
   box-shadow: 0 0 8px #ff3a2e, inset -1px -1px 2px rgba(0,0,0,0.6), inset 1px 1px 2px #fff;
@@ -606,7 +606,7 @@ html[data-ws-color="lightblue"] {
 .swatch.nuvem {
   background:
     radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.3) 0%, transparent 55%, rgba(0, 0, 0, 0.65) 100%),
-    url("/assets/aistudio/image_f6c7746a.png") center / cover no-repeat;
+    url("../assets/aistudio/image_f6c7746a.png") center / cover no-repeat;
 }
 .ws-color-menu button.on .swatch.nuvem {
   box-shadow: 0 0 8px #38bdf8, inset -1px -1px 2px rgba(0,0,0,0.6), inset 1px 1px 2px #fff;
@@ -628,7 +628,7 @@ html[data-ws-color="purple"] {
 
 /* 8. Branco Texturizado (White) */
 html[data-ws-color="white"] {
-  --ws-chassis-bg: url("/assets/aistudio/white_linen.jpg");
+  --ws-chassis-bg: url("../assets/aistudio/white_linen.jpg");
   --ws-theme-color: #334155;
   --ws-theme-glow: rgba(15, 23, 42, 0.35);
   --ws-brand-color: #ff3a2e; /* Red brand on White chassis */
@@ -647,7 +647,7 @@ html:not([data-skin="fantom"])[data-ws-color="white"] .stage .instrument {
   background-color: #f1f5f9;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0, rgba(255, 255, 255, 0) 10%, rgba(15, 23, 42, 0.06) 85%, rgba(15, 23, 42, 0.18) 100%),
-    url("/assets/aistudio/white_linen.jpg");
+    url("../assets/aistudio/white_linen.jpg");
   background-size: 100% 100%, 450px 800px;
   background-repeat: no-repeat, repeat;
   background-blend-mode: normal, normal;
@@ -676,7 +676,7 @@ html[data-ws-color="moss"] {
 
 /* 10. Cinza Texturizado (Gray) */
 html[data-ws-color="gray"] {
-  --ws-chassis-bg: url("/assets/aistudio/image_d10c8c61.png");
+  --ws-chassis-bg: url("../assets/aistudio/image_d10c8c61.png");
   --ws-theme-color: #cbd5e1;
   --ws-theme-glow: rgba(203, 213, 225, 0.45);
   --ws-brand-color: #f8fafc;
@@ -695,7 +695,7 @@ html:not([data-skin="fantom"])[data-ws-color="gray"] .stage .instrument {
   background-color: #383c42;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0, rgba(0, 0, 0, 0.06) 8%, rgba(0, 0, 0, 0.2) 85%, rgba(0, 0, 0, 0.45) 100%),
-    url("/assets/aistudio/image_d10c8c61.png");
+    url("../assets/aistudio/image_d10c8c61.png");
   background-size: 100% 100%, 360px 360px;
   background-repeat: no-repeat, repeat;
   background-blend-mode: normal, normal;
@@ -710,7 +710,7 @@ html:not([data-skin="fantom"])[data-ws-color="gray"] .instrument::after {
 
 /* 11. Camuflado Exército (Army Camo) */
 html[data-ws-color="camo"] {
-  --ws-chassis-bg: url("/assets/aistudio/image_afb2f480.png");
+  --ws-chassis-bg: url("../assets/aistudio/image_afb2f480.png");
   --ws-theme-color: #a3b86c;
   --ws-theme-glow: rgba(163, 184, 108, 0.45);
   --ws-brand-color: #f3f4e6;
@@ -729,7 +729,7 @@ html:not([data-skin="fantom"])[data-ws-color="camo"] .stage .instrument {
   background-color: #343d29;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0, rgba(0, 0, 0, 0.05) 8%, rgba(0, 0, 0, 0.18) 85%, rgba(0, 0, 0, 0.42) 100%),
-    url("/assets/aistudio/image_afb2f480.png");
+    url("../assets/aistudio/image_afb2f480.png");
   background-size: 100% 100%, 420px 420px;
   background-repeat: no-repeat, repeat;
   background-blend-mode: normal, normal;
@@ -789,7 +789,7 @@ html:not([data-skin="fantom"])[data-ws-color="colorful"] .wm-sub {
 
 /* 13. Rabisco */
 html[data-ws-color="rabisco"] {
-  --ws-chassis-bg: url("/assets/aistudio/image_e8296e15.png");
+  --ws-chassis-bg: url("../assets/aistudio/image_e8296e15.png");
   --ws-theme-color: #00e5ff;
   --ws-theme-glow: rgba(0, 229, 255, 0.45);
   --ws-brand-color: #ffffff;
@@ -808,7 +808,7 @@ html:not([data-skin="fantom"])[data-ws-color="rabisco"] .stage .instrument {
   background-color: #0c1d28;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0, rgba(0, 0, 0, 0.08) 10%, rgba(0, 0, 0, 0.25) 85%, rgba(0, 0, 0, 0.52) 100%),
-    url("/assets/aistudio/image_e8296e15.png");
+    url("../assets/aistudio/image_e8296e15.png");
   background-size: 100% 100%, cover;
   background-position: center, center;
   background-repeat: no-repeat, no-repeat;
@@ -828,7 +828,7 @@ html:not([data-skin="fantom"])[data-ws-color="rabisco"] .wm-sub {
 
 /* 14. Fogo florestal */
 html[data-ws-color="fogo"] {
-  --ws-chassis-bg: url("/assets/aistudio/image_f6e84f60.png");
+  --ws-chassis-bg: url("../assets/aistudio/image_f6e84f60.png");
   --ws-theme-color: #ff3a2e;
   --ws-theme-glow: rgba(255, 58, 46, 0.5);
   --ws-brand-color: #ffffff;
@@ -847,7 +847,7 @@ html:not([data-skin="fantom"])[data-ws-color="fogo"] .stage .instrument {
   background-color: #4a0a0a;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0, rgba(0, 0, 0, 0.08) 10%, rgba(0, 0, 0, 0.25) 85%, rgba(0, 0, 0, 0.52) 100%),
-    url("/assets/aistudio/image_f6e84f60.png");
+    url("../assets/aistudio/image_f6e84f60.png");
   background-size: 100% 100%, cover;
   background-position: center, center;
   background-repeat: no-repeat, no-repeat;
@@ -867,7 +867,7 @@ html:not([data-skin="fantom"])[data-ws-color="fogo"] .wm-sub {
 
 /* 15. Nuvem */
 html[data-ws-color="nuvem"] {
-  --ws-chassis-bg: url("/assets/aistudio/image_f6c7746a.png");
+  --ws-chassis-bg: url("../assets/aistudio/image_f6c7746a.png");
   --ws-theme-color: #38bdf8;
   --ws-theme-glow: rgba(56, 189, 248, 0.45);
   --ws-brand-color: #ffffff;
@@ -886,7 +886,7 @@ html:not([data-skin="fantom"])[data-ws-color="nuvem"] .stage .instrument {
   background-color: #132946;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0, rgba(0, 0, 0, 0.08) 10%, rgba(0, 0, 0, 0.25) 85%, rgba(0, 0, 0, 0.5) 100%),
-    url("/assets/aistudio/image_f6c7746a.png");
+    url("../assets/aistudio/image_f6c7746a.png");
   background-size: 100% 100%, cover;
   background-position: center, center;
   background-repeat: no-repeat, no-repeat;

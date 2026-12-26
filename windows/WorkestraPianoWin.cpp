@@ -621,13 +621,31 @@ public:
         } else if (type == "unloadSound") {
             auto sec = sectionFromStrings(payload.getStr("section", "piano"), payload.getStr("layer", "A"));
             host_.unloadSlot(sec);
+        } else if (type == "organ") {
+            std::string action = payload.getStr("action", "");
+            if (action == "bar") {
+                host_.setOrganBar(payload.getInt("manual", 0), payload.getInt("index", 0), payload.getInt("level", 0));
+            } else if (action == "model") {
+                host_.setOrganModel(payload.getInt("manual", 0), payload.getStr("model", "b3"));
+            } else if (action == "perc") {
+                const auto* perc = payload.find("perc");
+                if (perc) {
+                    host_.setOrganPerc(perc->getBool("on", false), perc->getBool("third", false), perc->getBool("fast", false));
+                }
+            } else if (action == "vib") {
+                host_.setOrganVib(payload.getInt("mode", 0));
+            } else if (action == "drive") {
+                host_.setOrganDrive(static_cast<float>(payload.getNum("value", 0.3)));
+            } else if (action == "rotary") {
+                host_.setOrganRotary(payload.getInt("mode", 0));
+            }
         } else if (type == "fx") {
             std::string param = payload.getStr("param", "");
             if (param == "perfMode") {
                 host_.setStudioMode(payload.getStr("value", "live") == "studio");
             } else if (param == "sectionLevel") {
                 std::string sec = payload.getStr("section", "piano");
-                float val = static_cast<float>(payload.getNum("value", 0.85));
+                float val = static_cast<float>(payload.getNum("value", 0.8));
                 float gain = val * val * 1.4f;
                 if (sec == "piano") {
                     pianoSecLevel_ = gain;
@@ -642,8 +660,14 @@ public:
                     host_.setSectionGain(nord::Sf2SectionKind::SynthA, synthSecLevel_ * layerGain_[3]);
                     host_.setSectionGain(nord::Sf2SectionKind::SynthB, synthSecLevel_ * layerGain_[4]);
                 } else if (sec == "organ") {
-                    host_.setSectionGain(nord::Sf2SectionKind::Organ, gain);
+                    organSecLevel_ = gain;
+                    host_.setSectionGain(nord::Sf2SectionKind::Organ, organSecLevel_ * layerGain_[0]);
                 }
+            } else {
+                const auto* valNode = payload.find("value");
+                float numVal = (valNode && valNode->type == JsonValue::Type::Number) ? static_cast<float>(valNode->numVal) : 0.0f;
+                std::string strVal = (valNode && valNode->type == JsonValue::Type::String) ? valNode->strVal : "";
+                host_.setFxParam(param, numVal, strVal, payload.getStr("section", ""), payload.getStr("layer", "A"));
             }
         } else if (type == "layer") {
             std::string secStr = payload.getStr("section", "piano");
@@ -656,7 +680,7 @@ public:
                     float lvl = std::clamp(static_cast<float>(patch->getNum("level", 0.8)), 0.0f, 1.0f);
                     float g = (lvl / 0.8f) * (lvl / 0.8f);
                     layerGain_[idx] = g;
-                    float secG = (secStr == "piano") ? pianoSecLevel_ : (secStr == "strings" ? stringsSecLevel_ : synthSecLevel_);
+                    float secG = (secStr == "organ") ? organSecLevel_ : (secStr == "piano" ? pianoSecLevel_ : (secStr == "strings" ? stringsSecLevel_ : synthSecLevel_));
                     host_.setSectionGain(sec, secG * g);
                 }
             }
@@ -830,6 +854,35 @@ private:
             }
         }
         if (SUCCEEDED(hrCo)) CoUninitialize();
+        return list;
+    }
+
+    std::vector<AudioDeviceInfo> enumerateAsioDrivers() {
+        std::vector<AudioDeviceInfo> list;
+        HKEY hAsio = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\ASIO", 0, KEY_READ, &hAsio) != ERROR_SUCCESS) {
+            return list;
+        }
+        DWORD idx = 0;
+        wchar_t keyName[256]{};
+        DWORD nameLen = static_cast<DWORD>(std::size(keyName));
+        while (RegEnumKeyExW(hAsio, idx++, keyName, &nameLen, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+            std::string label = wideToUtf8(keyName);
+            HKEY hSub = nullptr;
+            if (RegOpenKeyExW(hAsio, keyName, 0, KEY_READ, &hSub) == ERROR_SUCCESS) {
+                wchar_t desc[256]{};
+                DWORD descBytes = sizeof(desc);
+                DWORD valType = 0;
+                if (RegQueryValueExW(hSub, L"Description", nullptr, &valType, reinterpret_cast<LPBYTE>(desc), &descBytes) == ERROR_SUCCESS &&
+                    (valType == REG_SZ || valType == REG_EXPAND_SZ) && desc[0] != L'\0') {
+                    label = wideToUtf8(desc);
+                }
+                RegCloseKey(hSub);
+            }
+            list.push_back({ "asio:" + label, label + " (ASIO)", false });
+            nameLen = static_cast<DWORD>(std::size(keyName));
+        }
+        RegCloseKey(hAsio);
         return list;
     }
 
@@ -1080,6 +1133,18 @@ private:
             outs.arrVal.push_back(o);
             audioDevs.arrVal.push_back(std::move(o));
         }
+        auto asioDevs = enumerateAsioDrivers();
+        JsonValue asioArr = JsonValue::makeArr();
+        for (const auto& a : asioDevs) {
+            JsonValue ao = JsonValue::makeObj();
+            ao.objVal["id"] = JsonValue::makeStr(a.id);
+            ao.objVal["uid"] = JsonValue::makeStr(a.id);
+            ao.objVal["name"] = JsonValue::makeStr(a.name);
+            ao.objVal["driver"] = JsonValue::makeStr("asio");
+            asioArr.arrVal.push_back(std::move(ao));
+        }
+        state.objVal["asioDrivers"] = std::move(asioArr);
+        state.objVal["supportsAsio"] = JsonValue::makeBool(!asioDevs.empty());
         state.objVal["outputs"] = std::move(outs);
         state.objVal["audioDevices"] = std::move(audioDevs);
         state.objVal["audioInputDevices"] = JsonValue::makeArr();
@@ -1125,9 +1190,10 @@ private:
     bool hasEnabledFilter_ = false;
     std::vector<std::string> enabledMidiIds_;
 
-    float pianoSecLevel_ = 0.85f;
-    float stringsSecLevel_ = 0.85f;
-    float synthSecLevel_ = 0.85f;
+    float organSecLevel_ = 0.896f;
+    float pianoSecLevel_ = 0.896f;
+    float stringsSecLevel_ = 0.896f;
+    float synthSecLevel_ = 0.896f;
     std::array<float, nord::kNumSf2Sections> layerGain_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
 };
 
@@ -1192,11 +1258,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     auto app = std::make_unique<AppWindowState>();
     app->webRoot = findWebUIRoot();
 
+    HICON hIconBig = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
+    HICON hIconSmall = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+    if (!hIconBig) hIconBig = LoadIconW(nullptr, IDI_APPLICATION);
+    if (!hIconSmall) hIconSmall = hIconBig;
+
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = MainWndProc;
     wc.hInstance = hInstance;
-    wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIcon = hIconBig;
+    wc.hIconSm = hIconSmall;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = CreateSolidBrush(RGB(20, 20, 23));
     wc.lpszClassName = L"WorkestraPianoWinClass";
@@ -1205,12 +1277,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     HWND hwnd = CreateWindowExW(
         0,
         wc.lpszClassName,
-        L"WorkestraPiano \u2014 Native WASAPI Audio",
+        L"WorkestraPiano \u2014 Native WASAPI / ASIO Audio",
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, 1460, 860,
         nullptr, nullptr, hInstance, nullptr
     );
     app->hwnd = hwnd;
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIconBig));
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIconSmall));
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app.get()));
 
     BOOL dark = TRUE;

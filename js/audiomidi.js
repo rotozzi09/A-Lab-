@@ -398,13 +398,26 @@ export function mountAudioMidi({
   }
 
   function updateAudioDeviceList() {
+    const isWin = nativeAudioState.platform === "windows";
     if (els.driverSelect) {
-      els.driverSelect.value = state.driverMode === "coreaudio-direct" ? "coreaudio-direct" : "coreaudio";
+      if (isWin) {
+        const asioList = nativeAudioState.asioDrivers || [];
+        let dHtml = `<option value="wasapi">Windows WASAPI (Baixa Latência)</option>`;
+        for (const a of asioList) {
+          dHtml += `<option value="${escHtml(String(a.id))}">${escHtml(a.name)}</option>`;
+        }
+        els.driverSelect.innerHTML = dHtml;
+        els.driverSelect.value = state.driverMode && state.driverMode.startsWith("asio:") ? state.driverMode : "wasapi";
+      } else {
+        els.driverSelect.value = state.driverMode === "coreaudio-direct" ? "coreaudio-direct" : "coreaudio";
+      }
     }
 
     if (els.audioOutSelect) {
       const devs = nativeAudioState.audioDevices || [];
-      let html = `<option value="default">Saída Padrão do macOS (CoreAudio)</option>`;
+      let html = isWin
+        ? `<option value="default">Saída Padrão do Windows (WASAPI)</option>`
+        : `<option value="default">Saída Padrão do macOS (CoreAudio)</option>`;
       let foundSaved = state.audioOutputId === "default";
       for (const d of devs) {
         const idStr = String(d.id);
@@ -818,7 +831,14 @@ export function mountAudioMidi({
   // ---------- Native Bridge Actions ----------
 
   async function applyAudioDriver(driver) {
-    state.driverMode = driver === "coreaudio-direct" ? "coreaudio-direct" : "coreaudio";
+    const isWin = nativeAudioState.platform === "windows";
+    if (isWin) {
+      state.driverMode = (typeof driver === "string" && (driver === "wasapi" || driver.startsWith("asio:")))
+        ? driver
+        : "wasapi";
+    } else {
+      state.driverMode = driver === "coreaudio-direct" ? "coreaudio-direct" : "coreaudio";
+    }
     persist();
     if (!nativeBridge.active) { updateAudioDeviceList(); updateAudioMetrics(); return; }
     try {
@@ -826,9 +846,12 @@ export function mountAudioMidi({
       if (next) nativeAudioState = { ...nativeAudioState, ...next };
       updateAudioDeviceList();
       updateAudioMetrics();
-      notify?.(null, null, `Driver: ${state.driverMode === "coreaudio-direct" ? "CoreAudio Direct" : "CoreAudio Studio"}`);
+      const label = isWin
+        ? (state.driverMode.startsWith("asio:") ? `ASIO (${state.driverMode.slice(5)})` : "WASAPI Exclusive/Shared")
+        : (state.driverMode === "coreaudio-direct" ? "CoreAudio Direct" : "CoreAudio Studio");
+      notify?.(null, null, `Driver: ${label}`);
     } catch (err) {
-      notify?.("Erro CoreAudio", String(err.message || err), null);
+      notify?.(isWin ? "Erro de Áudio" : "Erro CoreAudio", String(err.message || err), null);
     }
   }
 
