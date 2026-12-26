@@ -170,16 +170,16 @@ jobs:
               DEVELOPMENT_TEAM="" \
               -quiet \
               clean build 2>&1 | tee "${log_file}"; then
+              echo "=== Compact Log Tail (${label}) ==="
+              grep -vE "^[[:space:]]*/Applications/Xcode| -index-unit-output-path | -emit-module-path " "${log_file}" | cut -c1-240 | tail -n 35 || true
               echo "=== Filtered Errors (${label}) ==="
               local errs
-              errs="$(grep -E "error:|fatal error:|Undefined symbol|undefined reference|ld:|No such file|BUILD FAILED" "${log_file}" | grep -v "note:" | head -n 40 || true)"
+              errs="$(grep -iE "error:|fatal error:|failed with|Undefined symbol|undefined reference|ld:|No such file|BUILD FAILED" "${log_file}" | grep -vE "^[[:space:]]*note:" | head -n 40 || true)"
               if [ -n "${errs}" ]; then
                 printf '%s\n' "${errs}"
                 while IFS= read -r line; do
                   [ -n "${line}" ] && echo "::error::[${label}] ${line}"
                 done <<< "${errs}"
-              else
-                tail -n 30 "${log_file}"
               fi
               echo "::error::xcodebuild failed for ${label} (${archs})"
               return 1
