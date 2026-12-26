@@ -79,6 +79,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (float)consumeMeterPeak;
 - (float)consumeCpuLoad;
 
+// Encrypted in-binary WebUI assets (no loose WebUI folder)
++ (nullable NSData *)embeddedWebUIDataForPath:(NSString *)path mimeType:(NSString * _Nullable * _Nullable)mimeOut;
+
 // CoreAudio HAL device management
 + (NSArray<NSDictionary<NSString *, id> *> *)listOutputDevices;
 + (NSArray<NSDictionary<NSString *, id> *> *)listInputDevices;

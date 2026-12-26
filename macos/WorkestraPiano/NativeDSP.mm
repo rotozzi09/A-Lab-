@@ -20,6 +20,7 @@
 #include "../../Source/SfzParser.h"
 #include "../../Source/NativeBankLoader.h"
 #include "../../Source/MasterFxChain.h"
+#include "../../Source/EmbeddedWebUI.h"
 
 namespace {
 
@@ -2299,6 +2300,20 @@ static inline void mixBusToABL(AudioBufferList *abl,
     }
     os_unfair_lock_unlock(&_cpuStatLock);
     return std::max(dspPct, procPct);
+}
+
++ (nullable NSData *)embeddedWebUIDataForPath:(NSString *)path mimeType:(NSString * _Nullable * _Nullable)mimeOut {
+    if (!path) return nil;
+    const char *utf8 = [path UTF8String];
+    if (!utf8) return nil;
+    nord::EmbeddedWebUIAsset asset;
+    if (!nord::lookupEmbeddedWebUI(std::string(utf8), asset)) {
+        return nil;
+    }
+    if (mimeOut) {
+        *mimeOut = [NSString stringWithUTF8String:asset.mimeType.c_str()] ?: @"application/octet-stream";
+    }
+    return [NSData dataWithBytes:asset.bytes.data() length:asset.bytes.size()];
 }
 
 // ---------------- CoreAudio HAL Device Helpers ----------------

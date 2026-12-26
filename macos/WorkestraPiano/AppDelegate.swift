@@ -5,32 +5,15 @@ import CoreAudioKit
 #endif
 
 final class WebUIURLSchemeHandler: NSObject, WKURLSchemeHandler {
-    private let webRootURL: URL
-
-    init(webRootURL: URL) {
-        self.webRootURL = webRootURL
-        super.init()
-    }
-
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url else {
             urlSchemeTask.didFailWithError(NSError(domain: "WorkestraPiano", code: 404))
             return
         }
 
-        var relPath = url.path
-        if relPath.isEmpty || relPath == "/" {
-            relPath = "/index.html"
-        }
-        if relPath.hasPrefix("/") {
-            relPath.removeFirst()
-        }
-
-        // Prevent path traversal
-        let cleanComponents = (relPath as NSString).pathComponents.filter { $0 != ".." && $0 != "." && $0 != "/" }
-        let fileURL = cleanComponents.reduce(webRootURL) { $0.appendingPathComponent($1) }
-
-        guard let data = try? Data(contentsOf: fileURL) else {
+        let reqPath = url.path.isEmpty ? "/index.html" : url.path
+        var mimeNS: NSString? = nil
+        guard let data = WorkestraDSP.embeddedWebUIData(forPath: reqPath, mimeType: &mimeNS) else {
             let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
             urlSchemeTask.didReceive(response)
             urlSchemeTask.didReceive(Data("Not Found".utf8))
@@ -38,26 +21,11 @@ final class WebUIURLSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
-        let ext = fileURL.pathExtension.lowercased()
-        let mime: String
-        switch ext {
-        case "html": mime = "text/html; charset=utf-8"
-        case "css": mime = "text/css; charset=utf-8"
-        case "js", "mjs": mime = "text/javascript; charset=utf-8"
-        case "json": mime = "application/json; charset=utf-8"
-        case "wasm": mime = "application/wasm"
-        case "png": mime = "image/png"
-        case "jpg", "jpeg": mime = "image/jpeg"
-        case "ico": mime = "image/x-icon"
-        case "svg": mime = "image/svg+xml"
-        case "wav": mime = "audio/wav"
-        default: mime = "application/octet-stream"
-        }
-
+        let mime = (mimeNS as String?) ?? "application/octet-stream"
         let headers: [String: String] = [
             "Content-Type": mime,
             "Content-Length": "\(data.count)",
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-store",
             "Access-Control-Allow-Origin": "*"
         ]
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
@@ -67,7 +35,7 @@ final class WebUIURLSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
-        // Synchronous local bundle reads finish immediately
+        // Synchronous in-memory reads finish immediately
     }
 }
 
@@ -85,14 +53,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         NSApp.appearance = NSAppearance(named: .darkAqua)
         setupMainMenu()
 
-        let webRoot = Bundle.main.resourceURL?.appendingPathComponent("WebUI", isDirectory: true)
-            ?? Bundle.main.bundleURL
-        self.schemeHandler = WebUIURLSchemeHandler(webRootURL: webRoot)
+        self.schemeHandler = WebUIURLSchemeHandler()
 
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(schemeHandler, forURLScheme: "app")
         config.userContentController.add(self, name: "workestraNative")
+        #if DEBUG
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        #else
+        config.preferences.setValue(false, forKey: "developerExtrasEnabled")
+        #endif
 
         let contentRect = NSRect(x: 0, y: 0, width: 1460, height: 860)
         window = NSWindow(

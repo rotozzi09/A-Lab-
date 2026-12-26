@@ -34,6 +34,18 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
+      - name: Minify & Seal WebUI into Binary (esbuild + XOR)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm install --no-save esbuild
+          if ($LASTEXITCODE -ne 0) { throw "Failed to install esbuild" }
+          $py = (Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+          if (-not $py) { throw "Python 3 not found" }
+          $seed = "0x" + (-join ((1..16) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) }))
+          & $py scripts/pack_webui.py --minify --require-minify --seed $seed
+          if ($LASTEXITCODE -ne 0) { throw "pack_webui.py failed" }
+
       - name: Build, Test & Stage WorkestraPiano.exe (Windows x64)
         shell: pwsh
         run: |
@@ -55,11 +67,12 @@ jobs:
           $dllWv2 = Get-ChildItem -Path build-win64 -Recurse -Filter "WebView2Loader.dll" | Select-Object -First 1
           if (-not $exeApp) { throw "WorkestraPiano.exe was not produced" }
           if (-not $dllWv2) { throw "WebView2Loader.dll was not produced" }
+          if (Test-Path (Join-Path $exeApp.DirectoryName "WebUI")) { throw "Loose WebUI folder must not be produced" }
 
           New-Item -ItemType Directory -Force -Path dist/app-win64 | Out-Null
           Copy-Item $exeApp.FullName dist/app-win64/
           Copy-Item $dllWv2.FullName dist/app-win64/
-          Copy-Item -Recurse -Force (Join-Path $exeApp.DirectoryName "WebUI") dist/app-win64/
+          if (Test-Path dist/app-win64/WebUI) { throw "Loose WebUI folder must not be shipped" }
           Get-ChildItem dist/app-win64
 
       - name: Upload WorkestraPiano.exe (Windows x64)
@@ -81,6 +94,12 @@ jobs:
           if [ ! -d vendor/stb ]; then
             git clone --depth 1 https://github.com/nothings/stb.git vendor/stb
           fi
+
+      - name: Minify & Seal WebUI into Binary (esbuild + XOR)
+        run: |
+          npm install --no-save esbuild
+          SEED="0x$(openssl rand -hex 8)"
+          python3 scripts/pack_webui.py --minify --require-minify --seed "${SEED}"
 
       - name: Build & Test C++ Audio Engine (ARM64 + Intel x86_64)
         run: |
@@ -135,9 +154,7 @@ jobs:
 
             test -d "${app_path}"
             lipo -info "${app_path}/Contents/MacOS/WorkestraPiano"
-            test -f "${app_path}/Contents/Resources/WebUI/index.html"
-            test -f "${app_path}/Contents/Resources/WebUI/js/app.js"
-            test -f "${app_path}/Contents/Resources/WebUI/assets/aistudio/white_linen.jpg"
+            test ! -d "${app_path}/Contents/Resources/WebUI"
             test -f "${app_path}/Contents/Resources/AppIcon.icns"
 
             rm -rf "${stage}"

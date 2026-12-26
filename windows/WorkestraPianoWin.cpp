@@ -37,6 +37,7 @@
 
 #include "WebView2.h"
 #include "CrossPlatformHost.h"
+#include "EmbeddedWebUI.h"
 
 #include <algorithm>
 #include <array>
@@ -112,22 +113,6 @@ std::wstring getExeDirectory() {
 bool dirExists(const std::wstring& path) {
     DWORD attr = GetFileAttributesW(path.c_str());
     return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
-}
-
-std::wstring findWebUIRoot() {
-    const std::wstring exeDir = getExeDirectory();
-    const std::wstring candidates[] = {
-        exeDir + L"\\WebUI",
-        exeDir,
-        exeDir + L"\\..",
-        exeDir + L"\\..\\.."
-    };
-    for (const auto& c : candidates) {
-        if (GetFileAttributesW((c + L"\\index.html").c_str()) != INVALID_FILE_ATTRIBUTES) {
-            return c;
-        }
-    }
-    return exeDir + L"\\WebUI";
 }
 
 // ============================================================================
@@ -1204,10 +1189,10 @@ private:
 struct AppWindowState {
     HWND hwnd = nullptr;
     std::atomic<bool> closing{false};
+    ComPtr<ICoreWebView2Environment> env;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> webview;
     std::unique_ptr<WindowsAudioMidiEngine> engine;
-    std::wstring webRoot;
 };
 
 constexpr UINT WM_APP_EVAL_JS = WM_APP + 1;
@@ -1256,7 +1241,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     auto app = std::make_unique<AppWindowState>();
-    app->webRoot = findWebUIRoot();
 
     HICON hIconBig = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
     HICON hIconSmall = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
@@ -1312,6 +1296,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [appPtr](HRESULT envHr, ICoreWebView2Environment* env) -> HRESULT {
                 if (FAILED(envHr) || !env) return envHr;
+                appPtr->env = env;
                 env->CreateCoreWebView2Controller(
                     appPtr->hwnd,
                     Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
@@ -1328,15 +1313,57 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                             if (SUCCEEDED(appPtr->webview->get_Settings(&settings)) && settings) {
                                 settings->put_IsWebMessageEnabled(TRUE);
                                 settings->put_AreDefaultScriptDialogsEnabled(TRUE);
+                                settings->put_AreDevToolsEnabled(FALSE);
+                                settings->put_AreDefaultContextMenusEnabled(FALSE);
+                                settings->put_IsStatusBarEnabled(FALSE);
+                                settings->put_IsZoomControlEnabled(FALSE);
+                                ComPtr<ICoreWebView2Settings3> settings3;
+                                if (SUCCEEDED(settings.As(&settings3)) && settings3) {
+                                    settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+                                }
                             }
 
-                            ComPtr<ICoreWebView2_3> webview3;
-                            if (SUCCEEDED(appPtr->webview.As(&webview3)) && webview3) {
-                                webview3->SetVirtualHostNameToFolderMapping(
-                                    L"workestra.local",
-                                    appPtr->webRoot.c_str(),
-                                    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
-                            }
+                            // Serve all WebUI files directly from encrypted in-binary RAM archive (no loose WebUI folder)
+                            appPtr->webview->AddWebResourceRequestedFilter(
+                                L"https://workestra.local/*",
+                                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+                            EventRegistrationToken reqToken{};
+                            appPtr->webview->add_WebResourceRequested(
+                                Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+                                    [appPtr](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
+                                        if (!appPtr->env) return S_OK;
+                                        ComPtr<ICoreWebView2WebResourceRequest> req;
+                                        if (FAILED(args->get_Request(&req)) || !req) return S_OK;
+                                        LPWSTR uriW = nullptr;
+                                        if (FAILED(req->get_Uri(&uriW)) || !uriW) return S_OK;
+                                        const std::string uri = wideToUtf8(uriW);
+                                        CoTaskMemFree(uriW);
+
+                                        nord::EmbeddedWebUIAsset asset;
+                                        if (nord::lookupEmbeddedWebUI(uri, asset)) {
+                                            ComPtr<IStream> stream;
+                                            stream.Attach(SHCreateMemStream(
+                                                asset.bytes.data(),
+                                                static_cast<UINT>(asset.bytes.size())));
+                                            std::wstring headersW =
+                                                L"Content-Type: " + utf8ToWide(asset.mimeType) +
+                                                L"\r\nCache-Control: no-store"
+                                                L"\r\nAccess-Control-Allow-Origin: *";
+                                            ComPtr<ICoreWebView2WebResourceResponse> resp;
+                                            if (SUCCEEDED(appPtr->env->CreateWebResourceResponse(
+                                                    stream.Get(), 200, L"OK", headersW.c_str(), &resp)) && resp) {
+                                                args->put_Response(resp.Get());
+                                            }
+                                        } else {
+                                            ComPtr<ICoreWebView2WebResourceResponse> resp;
+                                            if (SUCCEEDED(appPtr->env->CreateWebResourceResponse(
+                                                    nullptr, 404, L"Not Found", L"Content-Type: text/plain", &resp)) && resp) {
+                                                args->put_Response(resp.Get());
+                                            }
+                                        }
+                                        return S_OK;
+                                    }).Get(),
+                                &reqToken);
 
                             // Expose WKWebView-compatible window.webkit.messageHandlers.workestraNative shim
                             appPtr->webview->AddScriptToExecuteOnDocumentCreated(

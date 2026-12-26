@@ -53,6 +53,8 @@ target_sources(WorkestraNativeAudio PRIVATE
     Source/NativeBankLoader.cpp
     Source/CrossPlatformHost.h
     Source/CrossPlatformHost.cpp
+    Source/EmbeddedWebUI.h
+    Source/EmbeddedWebUI.cpp
     Source/StbVorbisImpl.c
 )
 
@@ -141,28 +143,6 @@ if(WIN32 AND NORD_BUILD_WINDOWS_APP)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${WV2_DIR}/build/native/x64/WebView2Loader.dll"
             "$<TARGET_FILE_DIR:WorkestraPiano>/WebView2Loader.dll"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/index.html"
-            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/index.html"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/manifest.json"
-            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/manifest.json"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/css"
-            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/css"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/js"
-            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/js"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/public/favicon.ico"
-            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/favicon.ico"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/public/apple-touch-icon.png"
-            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/apple-touch-icon.png"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/public/assets"
-            "$<TARGET_FILE_DIR:WorkestraPiano>/WebUI/assets"
     )
 endif()
 

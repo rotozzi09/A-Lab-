@@ -1,4 +1,5 @@
 #include "CrossPlatformHost.h"
+#include "EmbeddedWebUI.h"
 
 #include <algorithm>
 #include <cmath>
@@ -144,9 +145,45 @@ int main() {
     }
     host.reclaimRetiredBanks();
 
+    // Verify encrypted embedded WebUI archive decrypts cleanly in RAM
+    nord::EmbeddedWebUIAsset webAsset;
+    if (nord::embeddedWebUIAssetCount() < 25) {
+        std::cerr << "Too few embedded WebUI assets: " << nord::embeddedWebUIAssetCount() << "\n";
+        return 5;
+    }
+    if (!nord::lookupEmbeddedWebUI("https://workestra.local/index.html", webAsset) ||
+        webAsset.bytes.empty() ||
+        std::string(webAsset.bytes.begin(), webAsset.bytes.end()).find("WorkestraPiano") == std::string::npos) {
+        std::cerr << "Embedded index.html failed to decrypt\n";
+        return 6;
+    }
+    if (!nord::lookupEmbeddedWebUI("/js/app.js?v=32", webAsset) || webAsset.bytes.size() < 1000) {
+        std::cerr << "Embedded /js/app.js?v=32 failed to decrypt\n";
+        return 7;
+    }
+    const char* themeFiles[] = {
+        "/assets/aistudio/white_linen.jpg",
+        "/assets/aistudio/image_d10c8c61.png",
+        "/assets/aistudio/image_afb2f480.png",
+        "/assets/aistudio/image_e8296e15.png",
+        "/assets/aistudio/image_f6e84f60.png",
+        "/assets/aistudio/image_f6c7746a.png",
+    };
+    for (const char* tf : themeFiles) {
+        if (!nord::lookupEmbeddedWebUI(tf, webAsset) || webAsset.bytes.size() < 1000) {
+            std::cerr << "Embedded theme missing: " << tf << "\n";
+            return 8;
+        }
+    }
+    if (nord::lookupEmbeddedWebUI("/assets/aistudio/Sf2Engine_e25ca661.cpp", webAsset)) {
+        std::cerr << "Stray source file must not be embedded\n";
+        return 9;
+    }
+
     std::cout << "WorkestraAudioCheck OK (pianoA=" << peakPianoA
               << ", stringsB=" << peakStringsB
               << ", organ=" << peakOrgan
-              << ", fxTail=" << peakTail << ")\n";
+              << ", fxTail=" << peakTail
+              << ", webui=" << nord::embeddedWebUIAssetCount() << ")\n";
     return 0;
 }

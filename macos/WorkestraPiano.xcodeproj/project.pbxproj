@@ -16,6 +16,7 @@
 		A10000070000000000000001 /* SfzParser.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B10000120000000000000001 /* SfzParser.cpp */; settings = {COMPILER_FLAGS = "-O3"; }; };
 		A10000080000000000000001 /* NativeBankLoader.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B10000140000000000000001 /* NativeBankLoader.cpp */; settings = {COMPILER_FLAGS = "-O3"; }; };
 		A10000090000000000000001 /* StbVorbisImpl.c in Sources */ = {isa = PBXBuildFile; fileRef = B10000160000000000000001 /* StbVorbisImpl.c */; settings = {COMPILER_FLAGS = "-O3"; }; };
+		A10000100000000000000001 /* EmbeddedWebUI.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B10000180000000000000001 /* EmbeddedWebUI.cpp */; settings = {COMPILER_FLAGS = "-O2"; }; };
 		A20000010000000000000001 /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000010000000000000001 /* CoreAudio.framework */; };
 		A20000020000000000000001 /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000020000000000000001 /* AudioToolbox.framework */; };
 		A20000030000000000000001 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000030000000000000001 /* AVFoundation.framework */; };
@@ -46,6 +47,8 @@
 		B10000150000000000000001 /* NativeBankLoader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; name = NativeBankLoader.h; path = ../Source/NativeBankLoader.h; sourceTree = SOURCE_ROOT; };
 		B10000160000000000000001 /* StbVorbisImpl.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = StbVorbisImpl.c; path = ../Source/StbVorbisImpl.c; sourceTree = SOURCE_ROOT; };
 		B10000170000000000000001 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		B10000180000000000000001 /* EmbeddedWebUI.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = EmbeddedWebUI.cpp; path = ../Source/EmbeddedWebUI.cpp; sourceTree = SOURCE_ROOT; };
+		B10000190000000000000001 /* EmbeddedWebUI.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; name = EmbeddedWebUI.h; path = ../Source/EmbeddedWebUI.h; sourceTree = SOURCE_ROOT; };
 		F10000010000000000000001 /* CoreAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudio.framework; path = System/Library/Frameworks/CoreAudio.framework; sourceTree = SDKROOT; };
 		F10000020000000000000001 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
 		F10000030000000000000001 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
@@ -112,6 +115,8 @@
 				B10000150000000000000001 /* NativeBankLoader.h */,
 				B10000140000000000000001 /* NativeBankLoader.cpp */,
 				B10000160000000000000001 /* StbVorbisImpl.c */,
+				B10000190000000000000001 /* EmbeddedWebUI.h */,
+				B10000180000000000000001 /* EmbeddedWebUI.cpp */,
 				B10000060000000000000001 /* WorkestraPiano-Bridging-Header.h */,
 				B10000070000000000000001 /* Info.plist */,
 				B10000170000000000000001 /* AppIcon.icns */,
@@ -210,7 +215,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "DEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/WebUI\"\nSRC=\"${PROJECT_DIR}/..\"\nrm -rf \"$DEST\"\nmkdir -p \"$DEST\"\ncp -f \"$SRC/index.html\" \"$DEST/\"\nif [ -f \"$SRC/manifest.json\" ]; then cp -f \"$SRC/manifest.json\" \"$DEST/\"; fi\nif [ -f \"$SRC/public/favicon.ico\" ]; then cp -f \"$SRC/public/favicon.ico\" \"$DEST/\"; fi\nif [ -f \"$SRC/public/apple-touch-icon.png\" ]; then cp -f \"$SRC/public/apple-touch-icon.png\" \"$DEST/\"; fi\ncp -R \"$SRC/css\" \"$DEST/css\"\ncp -R \"$SRC/js\" \"$DEST/js\"\nif [ -d \"$SRC/public/assets\" ]; then cp -R \"$SRC/public/assets\" \"$DEST/assets\"; elif [ -d \"$SRC/assets\" ]; then cp -R \"$SRC/assets\" \"$DEST/assets\"; fi\n";
+			shellScript = "DEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/WebUI\"\nrm -rf \"$DEST\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -228,6 +233,7 @@
 				A10000070000000000000001 /* SfzParser.cpp in Sources */,
 				A10000080000000000000001 /* NativeBankLoader.cpp in Sources */,
 				A10000090000000000000001 /* StbVorbisImpl.c in Sources */,
+				A10000100000000000000001 /* EmbeddedWebUI.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
