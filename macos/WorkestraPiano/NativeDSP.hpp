@@ -24,22 +24,22 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Synth A & B (layer 0 = A, layer 1 = B)
 - (void)setSynthLayer:(int)layer param:(NSString *)param numberValue:(double)value stringValue:(nullable NSString *)strValue;
-- (void)synthNoteOn:(int)layer note:(int)note velocity:(int)vel;
-- (void)synthNoteOff:(int)layer note:(int)note;
+- (void)synthNoteOn:(int)layer note:(int)note velocity:(int)vel NS_SWIFT_NAME(synthNoteOn(_:note:velocity:));
+- (void)synthNoteOff:(int)layer note:(int)note NS_SWIFT_NAME(synthNoteOff(_:note:));
 - (void)synthSustain:(int)layer down:(BOOL)down;
 - (void)synthBend:(int)layer semitones:(double)semis;
 - (void)synthMod:(int)layer value:(double)value;
-- (void)synthAllOff:(int)layer;
+- (void)synthAllOff:(int)layer NS_SWIFT_NAME(synthAllOff(_:));
 
 // Organ (manual 0 = A, 1 = B)
 - (void)setOrganBar:(int)manual index:(int)index level:(int)level;
 - (void)setOrganModel:(int)manual model:(NSString *)model;
-- (void)setOrganPercOn:(BOOL)on third:(BOOL)third fast:(BOOL)fast;
+- (void)setOrganPercOn:(BOOL)on third:(BOOL)third fast:(BOOL)fast NS_SWIFT_NAME(setOrganPercOn(_:third:fast:));
 - (void)setOrganVibMode:(int)mode;
 - (void)setOrganDrive:(double)value;
 - (void)setOrganRotaryMode:(int)mode;
-- (void)organNoteOn:(int)manual note:(int)note;
-- (void)organNoteOff:(int)manual note:(int)note;
+- (void)organNoteOn:(int)manual note:(int)note NS_SWIFT_NAME(organNoteOn(_:note:));
+- (void)organNoteOff:(int)manual note:(int)note NS_SWIFT_NAME(organNoteOff(_:note:));
 - (void)organAllOff;
 
 // Test chime
@@ -58,12 +58,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)hasNativeBankSlot:(NSString *)slot;
 - (void)selectNativeBankPresetForSlot:(NSString *)slot bank:(int)bank preset:(int)preset;
 - (NSArray<NSDictionary<NSString *, id> *> *)nativeBankPresetsForSlot:(NSString *)slot;
-- (void)nativeBankNoteOnSlot:(NSString *)slot note:(int)note velocity:(int)vel;
-- (void)nativeBankNoteOffSlot:(NSString *)slot note:(int)note;
+- (void)nativeBankNoteOnSlot:(NSString *)slot note:(int)note velocity:(int)vel NS_SWIFT_NAME(nativeBankNoteOnSlot(_:note:velocity:));
+- (void)nativeBankNoteOffSlot:(NSString *)slot note:(int)note NS_SWIFT_NAME(nativeBankNoteOffSlot(_:note:));
 - (void)nativeBankSustainSlot:(NSString *)slot down:(BOOL)down;
 - (void)nativeBankBendSlot:(NSString *)slot semitones:(double)semis;
 - (void)nativeBankModSlot:(NSString *)slot value:(double)value;
-- (void)nativeBankAllOffSlot:(NSString *)slot;
+- (void)nativeBankAllOffSlot:(NSString *)slot NS_SWIFT_NAME(nativeBankAllOffSlot(_:));
 - (void)reclaimRetiredNativeBanks;
 
 // Routing & channel mask (real-time safe)
