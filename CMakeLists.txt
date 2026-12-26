@@ -118,7 +118,10 @@ if(WIN32 AND NORD_BUILD_WINDOWS_APP)
         endif()
     endif()
 
-    add_executable(WorkestraPiano WIN32 windows/WorkestraPianoWin.cpp)
+    add_executable(WorkestraPiano WIN32
+        windows/WorkestraPianoWin.cpp
+        windows/WorkestraPiano.rc
+    )
     target_include_directories(WorkestraPiano PRIVATE "${WV2_DIR}/build/native/include")
     target_link_libraries(WorkestraPiano PRIVATE
         WorkestraNativeAudio

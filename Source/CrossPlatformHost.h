@@ -2,6 +2,7 @@
 
 #include "NativeBankLoader.h"
 #include "Sf2Engine.h"
+#include "OrganEngine.h"
 
 #include <array>
 #include <atomic>
@@ -58,6 +59,17 @@ public:
     void setModWheel(Sf2SectionKind section, float value);
     void setPianoParams(float bright, bool softRelease);
     void setSynthParams(float cutoff, float attackSec, float releaseSec);
+
+    // Dedicated Tonewheel Organ controls
+    void setOrganBar(int manual, int index, int level);
+    void setOrganModel(int manual, const std::string& model);
+    void setOrganPerc(bool on, bool third, bool fast);
+    void setOrganVib(int mode);
+    void setOrganRotary(int mode);
+    void setOrganDrive(float drive);
+    void organNoteOn(int manual, int midiNote);
+    void organNoteOff(int manual, int midiNote);
+    void organAllOff();
 
     // MIDI / note events (enqueued via lock-free consumer ring; safe during live play).
     void noteOn(Sf2SectionKind section, int midiNote, float velocity);
@@ -116,6 +128,7 @@ private:
 
     NativeBankLoader loader_;
     Sf2VoicePool pool_;
+    OrganEngine organ_;
     std::array<SlotState, kNumSlots> slots_{};
 
     std::atomic<double> sampleRate_{48000.0};

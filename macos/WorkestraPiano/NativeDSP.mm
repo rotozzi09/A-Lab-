@@ -134,7 +134,7 @@ static bool decodeAudioFileWithCoreAudio(const std::string& filePath,
 }
 
 static int sectionIndexFromSlot(NSString *slot) {
-    if ([slot isEqualToString:@"organ:A"] || [slot isEqualToString:@"organ"]) return static_cast<int>(nord::Sf2SectionKind::Organ);
+    if ([slot isEqualToString:@"organ:A"] || [slot isEqualToString:@"organ"] || [slot isEqualToString:@"organ:B"]) return static_cast<int>(nord::Sf2SectionKind::Organ);
     if ([slot isEqualToString:@"piano:A"]) return static_cast<int>(nord::Sf2SectionKind::PianoA);
     if ([slot isEqualToString:@"piano:B"]) return static_cast<int>(nord::Sf2SectionKind::PianoB);
     if ([slot isEqualToString:@"synth:A"]) return static_cast<int>(nord::Sf2SectionKind::SynthA);
@@ -625,9 +625,9 @@ struct SynthLayerEngine {
     }
 };
 
-// ---------------- Organ Tonewheel Engine (B3 / Vox / Farf) ----------------
+// ---------------- Organ Tonewheel Engine (B3 / Vox / Farf / Pipe 1 / Pipe 2 / Bass) ----------------
 
-enum class OrganModel { B3 = 0, Vox = 1, Farf = 2 };
+enum class OrganModel { B3 = 0, Vox = 1, Farf = 2, Pipe1 = 3, Pipe2 = 4, Bass = 5 };
 
 struct OrganVoice {
     bool active = false;
@@ -690,6 +690,11 @@ struct OrganEngine {
         const float leak = (studioMode && m == OrganModel::B3) ? std::pow(10.0f, -50.0f / 20.0f) : 0.0f;
         for (int i = 0; i < 9; ++i) {
             int lvl = b[i];
+            if (m == OrganModel::Bass) {
+                // Bass model emphasizes 16' (sub) and 8' fundamentals
+                if (i == 0 && lvl == 0) lvl = 8;
+                if (i == 2 && lvl == 0) lvl = 6;
+            }
             if (percOn && m == OrganModel::B3 && i == 8) lvl = 0;
             const float amp = lvl > 0 ? std::pow(10.0f, ((lvl - 8) * 3.0f) / 20.0f) : 0.0f;
             v.gains[i] = amp + leak;
@@ -714,9 +719,16 @@ struct OrganEngine {
             auto &v = voices[idx];
             if (v.active) {
                 activeCount++;
-                if (!v.releasing) anyHeld = true;
-                else if (!releasingSlot) releasingSlot = &v;
-                if (v.manual == manual && v.note == note) return;
+                if (!v.releasing) {
+                    anyHeld = true;
+                    if (v.manual == manual && v.note == note) return;
+                } else {
+                    if (!releasingSlot) releasingSlot = &v;
+                    if (v.manual == manual && v.note == note) {
+                        freeSlot = &v;
+                        break;
+                    }
+                }
             } else if (!freeSlot) {
                 freeSlot = &v;
             }
@@ -837,6 +849,21 @@ struct OrganEngine {
                             double ph3 = ph * 3.0;
                             ph3 -= std::floor(ph3);
                             oscOut = (oscOut + 0.45f * kSineTable.lookup(ph2) + 0.25f * kSineTable.lookup(ph3)) * 0.65f;
+                        } else if (m == OrganModel::Pipe1) {
+                            // Pipe 1: Church Pipe Flute/Principal with sweet octave overtone
+                            double ph2 = ph * 2.0;
+                            ph2 -= std::floor(ph2);
+                            oscOut = (oscOut * 0.82f + 0.18f * kSineTable.lookup(ph2));
+                        } else if (m == OrganModel::Pipe2) {
+                            // Pipe 2: Rich Reed / Tutti cathedral organ with bright upper odd harmonics
+                            double ph3 = ph * 3.0;
+                            ph3 -= std::floor(ph3);
+                            double ph5 = ph * 5.0;
+                            ph5 -= std::floor(ph5);
+                            oscOut = (oscOut * 0.68f + 0.22f * kSineTable.lookup(ph3) + 0.10f * kSineTable.lookup(ph5));
+                        } else if (m == OrganModel::Bass) {
+                            // B3 Bass: Warm fundamental saturation
+                            oscOut = fastTanh(oscOut * 1.6f) * 0.88f;
                         }
                         tone += oscOut * g;
                     }
@@ -1629,6 +1656,9 @@ struct DspBusRoute {
     OrganModel next = OrganModel::B3;
     if ([model isEqualToString:@"vox"]) next = OrganModel::Vox;
     else if ([model isEqualToString:@"farf"]) next = OrganModel::Farf;
+    else if ([model isEqualToString:@"pipe1"]) next = OrganModel::Pipe1;
+    else if ([model isEqualToString:@"pipe2"]) next = OrganModel::Pipe2;
+    else if ([model isEqualToString:@"bass"]) next = OrganModel::Bass;
     os_unfair_lock_lock(&_lock);
     _organ.models[m] = next;
     _organ.recomputeAllGains(_studioMode);

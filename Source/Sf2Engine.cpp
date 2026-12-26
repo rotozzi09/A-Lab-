@@ -947,6 +947,16 @@ void Sf2VoicePool::releaseSustained(Sf2SectionKind section) {
     }
 }
 
+void Sf2VoicePool::releaseSection(Sf2SectionKind section) {
+    for (auto& v : voices_) {
+        if (v.active && v.section == section) {
+            v.held = false;
+            v.releasing = true;
+            v.envStage = 5;
+        }
+    }
+}
+
 void Sf2VoicePool::stopSection(Sf2SectionKind section) {
     for (auto& v : voices_) {
         if (v.active && v.section == section) {

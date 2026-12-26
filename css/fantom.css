@@ -692,6 +692,7 @@ html[data-ws-color="gray"] {
 
 html:not([data-skin="fantom"])[data-ws-color="gray"] .instrument,
 html:not([data-skin="fantom"])[data-ws-color="gray"] .stage .instrument {
+  background-color: #383c42;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0, rgba(0, 0, 0, 0.06) 8%, rgba(0, 0, 0, 0.2) 85%, rgba(0, 0, 0, 0.45) 100%),
     url("/assets/aistudio/image_d10c8c61.png");
@@ -725,6 +726,7 @@ html[data-ws-color="camo"] {
 
 html:not([data-skin="fantom"])[data-ws-color="camo"] .instrument,
 html:not([data-skin="fantom"])[data-ws-color="camo"] .stage .instrument {
+  background-color: #343d29;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0, rgba(0, 0, 0, 0.05) 8%, rgba(0, 0, 0, 0.18) 85%, rgba(0, 0, 0, 0.42) 100%),
     url("/assets/aistudio/image_afb2f480.png");
@@ -762,6 +764,7 @@ html[data-ws-color="colorful"] {
 
 html:not([data-skin="fantom"])[data-ws-color="colorful"] .instrument,
 html:not([data-skin="fantom"])[data-ws-color="colorful"] .stage .instrument {
+  background-color: #7c3aed;
   background-image:
     var(--grain),
     linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0, rgba(0, 0, 0, 0) 10%, rgba(0, 0, 0, 0.22) 85%, rgba(0, 0, 0, 0.42) 100%),
@@ -802,6 +805,7 @@ html[data-ws-color="rabisco"] {
 
 html:not([data-skin="fantom"])[data-ws-color="rabisco"] .instrument,
 html:not([data-skin="fantom"])[data-ws-color="rabisco"] .stage .instrument {
+  background-color: #0c1d28;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0, rgba(0, 0, 0, 0.08) 10%, rgba(0, 0, 0, 0.25) 85%, rgba(0, 0, 0, 0.52) 100%),
     url("/assets/aistudio/image_e8296e15.png");
@@ -840,6 +844,7 @@ html[data-ws-color="fogo"] {
 
 html:not([data-skin="fantom"])[data-ws-color="fogo"] .instrument,
 html:not([data-skin="fantom"])[data-ws-color="fogo"] .stage .instrument {
+  background-color: #4a0a0a;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0, rgba(0, 0, 0, 0.08) 10%, rgba(0, 0, 0, 0.25) 85%, rgba(0, 0, 0, 0.52) 100%),
     url("/assets/aistudio/image_f6e84f60.png");
@@ -878,6 +883,7 @@ html[data-ws-color="nuvem"] {
 
 html:not([data-skin="fantom"])[data-ws-color="nuvem"] .instrument,
 html:not([data-skin="fantom"])[data-ws-color="nuvem"] .stage .instrument {
+  background-color: #132946;
   background-image:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0, rgba(0, 0, 0, 0.08) 10%, rgba(0, 0, 0, 0.25) 85%, rgba(0, 0, 0, 0.5) 100%),
     url("/assets/aistudio/image_f6c7746a.png");

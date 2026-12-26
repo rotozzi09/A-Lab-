@@ -1949,7 +1949,7 @@ final class AudioMidiEngine {
             triggerKeyOff(key: Int(d1))
         } else if cmd == 0xB0 && d1 == 64 {
             let down = d2 >= 64
-            for sec in ["piano", "synth", "strings"] {
+            for sec in ["organ", "piano", "synth", "strings"] {
                 if down && sectionOn[sec] != true { continue }
                 for L in ["A", "B"] {
                     if !down || (layerRouting[sec]?[L]?.on == true) {
@@ -1959,14 +1959,14 @@ final class AudioMidiEngine {
             }
         } else if cmd == 0xB0 && d1 == 1 {
             let val = Double(d2) / 127.0
-            for sec in ["piano", "synth", "strings"] where sectionOn[sec] == true {
+            for sec in ["organ", "piano", "synth", "strings"] where sectionOn[sec] == true {
                 setModWheel(section: sec, layer: "A", value: val)
                 setModWheel(section: sec, layer: "B", value: val)
             }
         } else if cmd == 0xE0 {
             let raw = (Int(d2) << 7) | Int(d1)
             let x = Double(raw - 8192) / 8192.0
-            for sec in ["piano", "synth", "strings"] where sectionOn[sec] == true {
+            for sec in ["organ", "piano", "synth", "strings"] where sectionOn[sec] == true {
                 setPitchBend(section: sec, layer: "A", raw: raw, semis: x * 2.0)
                 setPitchBend(section: sec, layer: "B", raw: raw, semis: x * 2.0)
             }
@@ -2022,7 +2022,11 @@ final class AudioMidiEngine {
         let slotKey = "\(section):\(layer)"
         switch section {
         case "organ":
-            dsp.organNoteOn(layer == "B" ? 1 : 0, note: Int32(note))
+            if dsp.hasNativeBankSlot(slotKey) {
+                dsp.nativeBankNoteOnSlot(slotKey, note: Int32(note), velocity: Int32(vel))
+            } else {
+                dsp.organNoteOn(layer == "B" ? 1 : 0, note: Int32(note))
+            }
         case "synth":
             if layer == "A" && (isSample || synthIsSample) && dsp.hasNativeBankSlot(slotKey) {
                 dsp.nativeBankNoteOnSlot(slotKey, note: Int32(note), velocity: Int32(vel))
@@ -2042,7 +2046,11 @@ final class AudioMidiEngine {
         let slotKey = "\(section):\(layer)"
         switch section {
         case "organ":
-            dsp.organNoteOff(layer == "B" ? 1 : 0, note: Int32(note))
+            if dsp.hasNativeBankSlot(slotKey) {
+                dsp.nativeBankNoteOffSlot(slotKey, note: Int32(note))
+            } else {
+                dsp.organNoteOff(layer == "B" ? 1 : 0, note: Int32(note))
+            }
         case "synth":
             if layer == "A" && dsp.hasNativeBankSlot(slotKey) {
                 dsp.nativeBankNoteOffSlot(slotKey, note: Int32(note))
@@ -2063,6 +2071,10 @@ final class AudioMidiEngine {
             dsp.synthSustain(layer == "B" ? 1 : 0, down: down)
         case "piano", "strings":
             dsp.nativeBankSustainSlot(slotKey, down: down)
+        case "organ":
+            if dsp.hasNativeBankSlot(slotKey) {
+                dsp.nativeBankSustainSlot(slotKey, down: down)
+            }
         default:
             break
         }
@@ -2076,6 +2088,10 @@ final class AudioMidiEngine {
             dsp.synthMod(layer == "B" ? 1 : 0, value: value)
         case "piano", "strings":
             dsp.nativeBankModSlot(slotKey, value: value)
+        case "organ":
+            if dsp.hasNativeBankSlot(slotKey) {
+                dsp.nativeBankModSlot(slotKey, value: value)
+            }
         default:
             break
         }
@@ -2098,6 +2114,10 @@ final class AudioMidiEngine {
             dsp.synthBend(layer == "B" ? 1 : 0, semitones: computedSemis)
         case "piano", "strings":
             dsp.nativeBankBendSlot(slotKey, semitones: computedSemis)
+        case "organ":
+            if dsp.hasNativeBankSlot(slotKey) {
+                dsp.nativeBankBendSlot(slotKey, semitones: computedSemis)
+            }
         default:
             break
         }
@@ -2107,6 +2127,10 @@ final class AudioMidiEngine {
         switch section {
         case "organ":
             dsp.organAllOff()
+            let layers = layer != nil ? [layer!] : ["A", "B"]
+            for L in layers {
+                dsp.nativeBankAllOffSlot("organ:\(L)")
+            }
         case "synth":
             dsp.nativeBankAllOffSlot("synth:A")
             if layer == "A" { dsp.synthAllOff(0) }

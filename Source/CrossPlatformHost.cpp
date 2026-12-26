@@ -46,6 +46,7 @@ void CrossPlatformHost::setSampleRate(double sampleRate) {
 void CrossPlatformHost::setStudioMode(bool studio) {
     studioMode_.store(studio, std::memory_order_relaxed);
     pool_.setMaxActiveVoices(studio ? 128 : 80);
+    organ_.setStudioMode(studio);
 }
 
 void CrossPlatformHost::setAudioFileDecoder(AudioFileDecodeFn fn) {
@@ -74,10 +75,15 @@ void CrossPlatformHost::drainMidiQueueLocked() noexcept {
                 const auto& st = slots_[idx];
                 if (st.bank && !st.bank->empty()) {
                     pool_.triggerNote(cmd.section, st.bank, st.bankNum, st.presetNum, cmd.midiNote, cmd.value);
+                } else if (cmd.section == Sf2SectionKind::Organ) {
+                    organ_.noteOn(0, cmd.midiNote);
                 }
                 break;
             }
             case MidiCmdType::NoteOff:
+                if (cmd.section == Sf2SectionKind::Organ) {
+                    organ_.noteOff(0, cmd.midiNote);
+                }
                 pool_.releaseNote(cmd.section, cmd.midiNote, slots_[idx].sustainDown);
                 break;
             case MidiCmdType::Sustain:
@@ -88,10 +94,14 @@ void CrossPlatformHost::drainMidiQueueLocked() noexcept {
                 break;
             case MidiCmdType::AllOffSection:
                 slots_[idx].sustainDown = false;
+                if (cmd.section == Sf2SectionKind::Organ) {
+                    organ_.allOff();
+                }
                 pool_.stopSection(cmd.section);
                 break;
             case MidiCmdType::AllOffAll:
                 for (auto& s : slots_) s.sustainDown = false;
+                organ_.allOff();
                 pool_.reset();
                 break;
         }
@@ -119,7 +129,7 @@ void CrossPlatformHost::applyLoadedBank(Sf2SectionKind section,
     {
         std::lock_guard<std::mutex> lock(mutex_);
         drainMidiQueueLocked();
-        pool_.stopSection(section);
+        pool_.releaseSection(section);
         oldBank = std::move(slots_[idx].bank);
         slots_[idx].bank = res.bank;
         slots_[idx].bankNum = chosenBank;
@@ -227,6 +237,51 @@ void CrossPlatformHost::setSynthParams(float cutoff, float attackSec, float rele
     synthCutoff_ = std::clamp(cutoff, 0.02f, 1.0f);
     synthAttack_ = std::clamp(attackSec, 0.001f, 2.0f);
     synthRelease_ = std::clamp(releaseSec, 0.01f, 4.0f);
+}
+
+void CrossPlatformHost::setOrganBar(int manual, int index, int level) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    organ_.setBar(manual, index, level);
+}
+
+void CrossPlatformHost::setOrganModel(int manual, const std::string& model) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    organ_.setModel(manual, model);
+}
+
+void CrossPlatformHost::setOrganPerc(bool on, bool third, bool fast) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    organ_.setPerc(on, third, fast);
+}
+
+void CrossPlatformHost::setOrganVib(int mode) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    organ_.setVibMode(mode);
+}
+
+void CrossPlatformHost::setOrganRotary(int mode) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    organ_.setRotaryMode(mode);
+}
+
+void CrossPlatformHost::setOrganDrive(float drive) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    organ_.setDrive(drive);
+}
+
+void CrossPlatformHost::organNoteOn(int manual, int midiNote) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    organ_.noteOn(manual, midiNote);
+}
+
+void CrossPlatformHost::organNoteOff(int manual, int midiNote) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    organ_.noteOff(manual, midiNote);
+}
+
+void CrossPlatformHost::organAllOff() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    organ_.allOff();
 }
 
 void CrossPlatformHost::noteOn(Sf2SectionKind section, int midiNote, float velocity) {
@@ -356,6 +411,11 @@ void CrossPlatformHost::renderStereo(float* outL, float* outR, int numFrames, do
         buses.stringsBR = scratchStringsBR_.data();
 
         pool_.renderSplit(buses, params, chunk);
+
+        const auto& organSlot = slots_[slotIdx(Sf2SectionKind::Organ)];
+        if (!organSlot.bank || organSlot.bank->empty()) {
+            organ_.renderSplit(buses.organL, buses.organR, nullptr, nullptr, chunk, sr, organSlot.gain, false);
+        }
 
         float* dstL = outL + offset;
         float* dstR = outR + offset;

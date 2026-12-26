@@ -207,6 +207,7 @@ public:
     void releaseNote(Sf2SectionKind section, int midiNote, bool sustainDown);
     void releaseSustained();
     void releaseSustained(Sf2SectionKind section);
+    void releaseSection(Sf2SectionKind section);
     void stopSection(Sf2SectionKind section);
 
     // Independent stereo bus + independent pitch bend per section (zero allocations / zero frees in render).
