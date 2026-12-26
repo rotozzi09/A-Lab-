@@ -4,6 +4,26 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Plataforma para compilar'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - macos
+          - windows
+      macos_runner:
+        description: 'Runner macOS (troque se houver fila/capacidade)'
+        required: false
+        default: 'macos-15'
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+          - macos-26
+          - macos-latest
 
 permissions:
   contents: read
@@ -15,6 +35,7 @@ concurrency:
 jobs:
   windows-x64:
     name: Windows x64 (WorkestraPiano.exe)
+    if: github.event_name != 'workflow_dispatch' || inputs.target != 'macos'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -84,7 +105,8 @@ jobs:
 
   macos-intel-arm:
     name: macOS Intel & ARM (.dmg)
-    runs-on: macos-latest
+    if: github.event_name != 'workflow_dispatch' || inputs.target != 'windows'
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
