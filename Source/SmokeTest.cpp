@@ -1,10 +1,13 @@
 #include "CrossPlatformHost.h"
 #include "EmbeddedWebUI.h"
+#include "SvzDecoder.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
+#include <string>
 #include <vector>
 
 int main() {
@@ -180,10 +183,91 @@ int main() {
         return 9;
     }
 
+    // Verify native C++ SvzDecoder parses a valid minimal SVZa container and renders audio
+    {
+        auto putU16 = [](std::vector<uint8_t>& buf, size_t off, uint16_t v) {
+            buf[off] = static_cast<uint8_t>(v & 0xffu);
+            buf[off + 1] = static_cast<uint8_t>((v >> 8) & 0xffu);
+        };
+        auto putU32 = [](std::vector<uint8_t>& buf, size_t off, uint32_t v) {
+            buf[off] = static_cast<uint8_t>(v & 0xffu);
+            buf[off + 1] = static_cast<uint8_t>((v >> 8) & 0xffu);
+            buf[off + 2] = static_cast<uint8_t>((v >> 16) & 0xffu);
+            buf[off + 3] = static_cast<uint8_t>((v >> 24) & 0xffu);
+        };
+        constexpr size_t kUspOff = 0x60u;
+        constexpr size_t kUspSize = 16u + 64u;
+        constexpr size_t kMspOff = kUspOff + kUspSize;
+        constexpr size_t kMspStride = 16u + 8u * 128u;
+        constexpr size_t kMspSize = 16u + kMspStride;
+        constexpr size_t kPatOff = kMspOff + kMspSize;
+        constexpr size_t kPatStride = 1632u;
+        constexpr size_t kPatSize = 16u + kPatStride;
+        constexpr size_t kUsdOff = kPatOff + kPatSize;
+        constexpr uint32_t kSvzFrames = 256u;
+        constexpr size_t kSmpdRel = 32u;
+        constexpr size_t kUsdSize = kSmpdRel + 96u + kSvzFrames * 2u;
+        std::vector<uint8_t> svz(kUsdOff + kUsdSize, 0u);
+        std::memcpy(svz.data(), "SVZa", 4);
+        std::memcpy(svz.data() + 0x10, "USPaZCOR", 8); putU32(svz, 0x18, kUspOff); putU32(svz, 0x1c, kUspSize);
+        std::memcpy(svz.data() + 0x20, "MSPaZCOR", 8); putU32(svz, 0x28, kMspOff); putU32(svz, 0x2c, kMspSize);
+        std::memcpy(svz.data() + 0x30, "PATaZCOR", 8); putU32(svz, 0x38, kPatOff); putU32(svz, 0x3c, kPatSize);
+        std::memcpy(svz.data() + 0x40, "USDaZCOR", 8); putU32(svz, 0x48, kUsdOff); putU32(svz, 0x4c, kUsdSize);
+        // USPa: 1 mono sample at root 60
+        putU32(svz, kUspOff, 1u); putU32(svz, kUspOff + 4u, 64u); putU32(svz, kUspOff + 8u, 16u);
+        std::memcpy(svz.data() + kUspOff + 16u, "TestSmp", 7);
+        svz[kUspOff + 16u + 20u] = 1u; // one-shot
+        svz[kUspOff + 16u + 25u] = 60u;
+        putU32(svz, kUspOff + 16u + 36u, kSvzFrames);
+        // MSPa: map all keys 0..127 -> sample 1
+        putU32(svz, kMspOff, 1u); putU32(svz, kMspOff + 4u, kMspStride); putU32(svz, kMspOff + 8u, 16u);
+        for (int k = 0; k < 128; ++k) putU16(svz, kMspOff + 16u + 16u + k * 8u, 1u);
+        // PATa: 1 playable tone using group 8, waveL=1
+        putU32(svz, kPatOff, 1u); putU32(svz, kPatOff + 4u, kPatStride); putU32(svz, kPatOff + 8u, 16u);
+        const size_t tb = kPatOff + 16u;
+        std::memcpy(svz.data() + tb, "FantomTest", 10);
+        putU32(svz, tb + 0x98u, 1u);
+        svz[tb + 0x9cu] = 0u; svz[tb + 0x9du] = 127u;
+        svz[tb + 0xa0u] = 0u; svz[tb + 0xa1u] = 127u;
+        putU16(svz, tb + 0xe0u, 8u);
+        putU16(svz, tb + 0xe2u, 1u);
+        // USDa + SMPd
+        putU32(svz, kUsdOff, 1u); putU32(svz, kUsdOff + 8u, 16u);
+        putU32(svz, kUsdOff + 16u + 4u, kSmpdRel);
+        const size_t smpd = kUsdOff + kSmpdRel;
+        std::memcpy(svz.data() + smpd, "SMPd", 4);
+        putU32(svz, smpd + 4u, kSvzFrames * 2u);
+        putU32(svz, smpd + 8u, 1u); // mono
+        putU32(svz, smpd + 12u, 48000u);
+        for (uint32_t i = 0; i < kSvzFrames; ++i) {
+            const int16_t s = static_cast<int16_t>(std::sin(2.0 * 3.14159265358979323846 * i / 32.0) * 20000.0);
+            putU16(svz, smpd + 96u + i * 2u, static_cast<uint16_t>(s));
+        }
+        std::string svzErr;
+        auto svzBank = nord::SvzDecoder::parseFromMemory("test.svz", svz.data(), svz.size(), &svzErr);
+        if (!svzBank || svzBank->empty() || svzBank->getPresets().size() != 1) {
+            std::cerr << "SvzDecoder failed: " << svzErr << "\n";
+            return 10;
+        }
+        pool.triggerNote(nord::Sf2SectionKind::PianoA, svzBank, 0, 0, 60, 0.9f);
+        std::fill(pianoAL.begin(), pianoAL.end(), 0.0f);
+        std::fill(pianoAR.begin(), pianoAR.end(), 0.0f);
+        pool.renderSplit(buses, params, kFrames);
+        float peakSvz = 0.0f;
+        for (int i = 0; i < kFrames; ++i) peakSvz = std::max(peakSvz, std::fabs(pianoAL[i]));
+        pool.stopSection(nord::Sf2SectionKind::PianoA);
+        pool.reclaimRetiredBanks();
+        if (peakSvz <= 1e-4f) {
+            std::cerr << "SvzDecoder audio produced silence: " << peakSvz << "\n";
+            return 11;
+        }
+    }
+
     std::cout << "WorkestraAudioCheck OK (pianoA=" << peakPianoA
               << ", stringsB=" << peakStringsB
               << ", organ=" << peakOrgan
               << ", fxTail=" << peakTail
-              << ", webui=" << nord::embeddedWebUIAssetCount() << ")\n";
+              << ", webui=" << nord::embeddedWebUIAssetCount()
+              << ", svz=ok)\n";
     return 0;
 }

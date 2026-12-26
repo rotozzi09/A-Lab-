@@ -16,7 +16,7 @@
 #define NORD_HAVE_X86_SSE2_DAZ 1
 #endif
 
-#ifdef NORD_HAS_STB_VORBIS
+#if defined(NORD_HAS_STB_VORBIS) && NORD_HAS_STB_VORBIS
 extern "C" int stb_vorbis_decode_memory(const unsigned char* mem,
                                         int len,
                                         int* channels,
@@ -319,7 +319,7 @@ std::shared_ptr<const Sf2Bank> Sf2Bank::parseFromMemory(const std::string& sourc
             bank->hasSm24_ = true;
         }
     } else {
-       #ifndef NORD_HAS_STB_VORBIS
+       #if !defined(NORD_HAS_STB_VORBIS) || !NORD_HAS_STB_VORBIS
         setErr("SF3 Ogg Vorbis compilado sem stb_vorbis");
         return nullptr;
        #else

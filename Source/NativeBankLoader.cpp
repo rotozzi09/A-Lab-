@@ -1,5 +1,6 @@
 #include "NativeBankLoader.h"
 #include "NordBankDecoder.h"
+#include "SvzDecoder.h"
 
 #include <algorithm>
 #include <cctype>
@@ -8,7 +9,7 @@
 #include <fstream>
 #include <vector>
 
-#if defined(NORD_HAS_STB_VORBIS)
+#if defined(NORD_HAS_STB_VORBIS) && NORD_HAS_STB_VORBIS
 #define STB_VORBIS_HEADER_ONLY
 #include "stb_vorbis.c"
 #endif
@@ -71,7 +72,7 @@ bool isRiffSfbk(const std::vector<uint8_t>& bytes) {
            std::memcmp(bytes.data() + 8, "sfbk", 4) == 0;
 }
 
-#if defined(NORD_HAS_STB_VORBIS)
+#if defined(NORD_HAS_STB_VORBIS) && NORD_HAS_STB_VORBIS
 bool decodeOggWithStb(const std::vector<uint8_t>& bytes,
                       DecodedAudioFile& outAudio,
                       std::string& outError) {
@@ -210,6 +211,7 @@ bool NativeBankLoader::isSupportedExtension(const std::string& extRaw) {
     const std::string ext = toLower(extRaw);
     return ext == "sf2" || ext == "sf3" || ext == "sfz" ||
            ext == "npno" || ext == "nsmp" || ext == "nsmp3" || ext == "nsmp4" ||
+           ext == "svz" ||
            ext == "wav" || ext == "aiff" || ext == "aif" ||
            ext == "flac" || ext == "ogg" || ext == "mp3";
 }
@@ -357,7 +359,7 @@ NativeLoadResult NativeBankLoader::loadFromPath(const std::string& path) {
         if (decoder) {
             ok = decoder(path, decoded, err);
         }
-#if defined(NORD_HAS_STB_VORBIS)
+#if defined(NORD_HAS_STB_VORBIS) && NORD_HAS_STB_VORBIS
         if (!ok && ext == "ogg") {
             std::vector<uint8_t> raw;
             if (readFileBytes(path, raw, err)) {
@@ -372,6 +374,13 @@ NativeLoadResult NativeBankLoader::loadFromPath(const std::string& path) {
             return result;
         }
         bank = buildSingleAudioBank(path, decoded, &err);
+    } else if (ext == "svz") {
+        std::vector<uint8_t> raw;
+        if (!readFileBytes(path, raw, err)) {
+            result.error = err;
+            return result;
+        }
+        bank = SvzDecoder::parseFromMemory(path, raw.data(), raw.size(), &err);
     } else if (ext == "sf2" || ext == "sf3" ||
                ext == "npno" || ext == "nsmp" || ext == "nsmp3" || ext == "nsmp4") {
         std::vector<uint8_t> raw;
@@ -382,6 +391,9 @@ NativeLoadResult NativeBankLoader::loadFromPath(const std::string& path) {
         if (NordBankDecoder::isCbinContainer(raw.data(), raw.size()) ||
             ext == "npno" || ext == "nsmp" || ext == "nsmp3" || ext == "nsmp4") {
             bank = NordBankDecoder::parseFromMemory(path, raw.data(), raw.size(), &err);
+        } else if (SvzDecoder::isSvzContainer(raw.data(), raw.size())) {
+            result.format = "svz";
+            bank = SvzDecoder::parseFromMemory(path, raw.data(), raw.size(), &err);
         } else if (isRiffSfbk(raw) || ext == "sf2" || ext == "sf3") {
             bank = Sf2Bank::parseFromMemory(path, raw.data(), raw.size(), &err);
         } else {
@@ -397,6 +409,9 @@ NativeLoadResult NativeBankLoader::loadFromPath(const std::string& path) {
         if (NordBankDecoder::isCbinContainer(raw.data(), raw.size())) {
             result.format = "cbin";
             bank = NordBankDecoder::parseFromMemory(path, raw.data(), raw.size(), &err);
+        } else if (SvzDecoder::isSvzContainer(raw.data(), raw.size())) {
+            result.format = "svz";
+            bank = SvzDecoder::parseFromMemory(path, raw.data(), raw.size(), &err);
         } else if (isRiffSfbk(raw)) {
             result.format = "sf2";
             bank = Sf2Bank::parseFromMemory(path, raw.data(), raw.size(), &err);

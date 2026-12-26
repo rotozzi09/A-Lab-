@@ -764,7 +764,7 @@ private:
         OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = hwnd;
-        ofn.lpstrFilter = L"Instrumentos & Audio (*.sf2;*.sf3;*.sfz;*.npno;*.nsmp;*.wav;*.aiff;*.flac;*.ogg;*.mp3)\0*.sf2;*.sf3;*.sfz;*.npno;*.nsmp;*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3\0Todos os arquivos (*.*)\0*.*\0";
+        ofn.lpstrFilter = L"Instrumentos & Audio (*.sf2;*.sf3;*.sfz;*.npno;*.nsmp;*.nsmp3;*.nsmp4;*.svz;*.wav;*.aiff;*.flac;*.ogg;*.mp3)\0*.sf2;*.sf3;*.sfz;*.npno;*.nsmp;*.nsmp3;*.nsmp4;*.svz;*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3\0Todos os arquivos (*.*)\0*.*\0";
         ofn.lpstrFile = fileBuf.data();
         ofn.nMaxFile = static_cast<DWORD>(fileBuf.size());
         ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_ALLOWMULTISELECT;

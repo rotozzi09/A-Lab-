@@ -3,7 +3,7 @@
  * Links stb_vorbis.c fetched via CMake FetchContent (https://github.com/nothings/stb.git).
  */
 
-#ifdef NORD_HAS_STB_VORBIS
+#if defined(NORD_HAS_STB_VORBIS) && NORD_HAS_STB_VORBIS
 
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic push

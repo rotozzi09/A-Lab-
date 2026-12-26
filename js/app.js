@@ -834,13 +834,12 @@ function renderPianoList() {
   const L = state.focus.piano || "A";
   const list = pianoSounds[L] || [];
   const cur = loadedIndex[L];
-  const none = L === "B" ? `<li><button data-i="-1" class="${cur < 0 ? "on" : ""}"><span class="led"></span><span class="nm" data-num="--:">Nenhum</span></button></li>` : "";
   if (!list.length) {
-    ul.innerHTML = none + `<li class="empty">Solte .sf2, .sf3, .sfz, .npno, .nsmp*, .wav, .aiff, .flac, .ogg ou .mp3 aqui</li>`;
+    ul.innerHTML = `<li class="empty">Solte .sf2, .sf3, .sfz, .npno, .nsmp*, .wav, .aiff, .flac, .ogg ou .mp3 aqui</li>`;
     renderPianoPresetSelector(L);
     return;
   }
-  ul.innerHTML = none + list.map((s, i) => {
+  ul.innerHTML = list.map((s, i) => {
     const clean = s.name.replace(EXT, "");
     const num = `${String(i + 1).padStart(2, "0")}:`;
     return `<li><button data-i="${i}" class="${i === cur ? "on" : ""}" title="${clean}"><span class="led"></span><span class="nm" data-num="${num}">${clean}</span></button></li>`;
@@ -929,12 +928,12 @@ async function selectPiano(i, L = "A", { preserveState = false } = {}) {
   pianoLoading[L] = task;
 }
 
-// Envia o arquivo original diretamente ao motor nativo C++ (sem conversão on-the-fly em JS para SF2/SF3/SFZ/NPNO/NSMP/WAV/AIFF/FLAC/OGG/MP3).
+// Envia o arquivo original diretamente ao motor nativo C++ (sem conversão on-the-fly em JS para SF2/SF3/SFZ/NPNO/NSMP/SVZ/WAV/AIFF/FLAC/OGG/MP3).
 async function getSf2Source(s) {
   if (!hasPlayableSource(s)) {
     throw new Error(`Arquivo "${s.name}" não está vinculado localmente.`);
   }
-  if (s.fantom) return await fantomSource(s);
+  if (s.fantom && !nativeBridge.active) return await fantomSource(s);
   return s.nativePath ? attachNativeSlice(s) : s;
 }
 
@@ -1182,9 +1181,9 @@ async function addFiles(files, module = "piano", layer = null) {
   let first = -1; // o arquivo aberto (or o primeiro de vários) vai para a layer em foco
   for (const f of files) {
     if (!EXT.test(f.name)) continue;
-    const entries = isFantom(f.name)
+    const entries = (isFantom(f.name) && !nativeBridge.active)
       ? await fantomEntries(f)
-      : [{ name: f.name, size: f.size, file: f, nord: isNord(f.name), wav: isWav(f.name), slice: (a, b) => f.slice(a, b) }];
+      : [{ name: f.name, size: f.size, file: f, nord: isNord(f.name), fantom: isFantom(f.name), wav: isWav(f.name), slice: (a, b) => f.slice(a, b) }];
     for (const e of entries) {
       const targetList = module === "piano" ? pianoSounds[pianoLayer] : (module === "strings" ? stringsSounds : synthSounds);
       let i = targetList.findIndex((s) => s.name === e.name && s.file?.size === f.size);
