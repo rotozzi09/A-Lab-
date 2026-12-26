@@ -2324,7 +2324,7 @@ static NSString *halTransportName(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioDevicePropertyTransportType,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     if (AudioObjectGetPropertyData(dev, &prop, 0, nullptr, &size, &transport) != noErr) {
         return @"CoreAudio";
@@ -2350,7 +2350,7 @@ static int halChannelCount(AudioDeviceID dev, bool isInput) {
     AudioObjectPropertyAddress prop = {
         kAudioDevicePropertyStreamConfiguration,
         isInput ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     UInt32 size = 0;
     if (AudioObjectGetPropertyDataSize(dev, &prop, 0, nullptr, &size) != noErr || size < sizeof(AudioBufferList)) {
@@ -2374,7 +2374,7 @@ static NSString *halConfigApp(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioDevicePropertyConfigurationApplication,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     if (AudioObjectGetPropertyData(dev, &prop, 0, nullptr, &size, &appRef) == noErr && appRef != nullptr) {
         NSString *s = CFBridgingRelease(appRef);
@@ -2389,7 +2389,7 @@ static int halHogPid(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioDevicePropertyHogMode,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     if (AudioObjectGetPropertyData(dev, &prop, 0, nullptr, &size, &pid) == noErr) {
         return static_cast<int>(pid);
@@ -2414,7 +2414,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioDevicePropertyDeviceIsAlive,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     if (AudioObjectGetPropertyData(dev, &prop, 0, nullptr, &size, &alive) != noErr) {
         return true;
@@ -2427,7 +2427,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioHardwarePropertyDevices,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     UInt32 dataSize = 0;
     if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &prop, 0, nullptr, &dataSize) != noErr || dataSize == 0) {
@@ -2446,7 +2446,7 @@ static bool halIsAlive(AudioDeviceID dev) {
         AudioObjectPropertyAddress streamProp = {
             kAudioDevicePropertyStreams,
             scope,
-            kAudioObjectPropertyElementMain
+            static_cast<AudioObjectPropertyElement>(0)
         };
         UInt32 streamSize = 0;
         if (AudioObjectGetPropertyDataSize(dev, &streamProp, 0, nullptr, &streamSize) != noErr || streamSize == 0) {
@@ -2460,7 +2460,7 @@ static bool halIsAlive(AudioDeviceID dev) {
         AudioObjectPropertyAddress nameProp = {
             kAudioObjectPropertyName,
             kAudioObjectPropertyScopeGlobal,
-            kAudioObjectPropertyElementMain
+            static_cast<AudioObjectPropertyElement>(0)
         };
         AudioObjectGetPropertyData(dev, &nameProp, 0, nullptr, &nameSize, &nameRef);
         NSString *name = nameRef ? CFBridgingRelease(nameRef) : (isInput ? @"CoreAudio Input" : @"CoreAudio Output");
@@ -2470,7 +2470,7 @@ static bool halIsAlive(AudioDeviceID dev) {
         AudioObjectPropertyAddress uidProp = {
             kAudioDevicePropertyDeviceUID,
             kAudioObjectPropertyScopeGlobal,
-            kAudioObjectPropertyElementMain
+            static_cast<AudioObjectPropertyElement>(0)
         };
         AudioObjectGetPropertyData(dev, &uidProp, 0, nullptr, &uidSize, &uidRef);
         NSString *uid = uidRef ? CFBridgingRelease(uidRef) : [NSString stringWithFormat:@"%u", (unsigned int)dev];
@@ -2510,7 +2510,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioHardwarePropertyDefaultOutputDevice,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     AudioObjectGetPropertyData(kAudioObjectSystemObject, &prop, 0, nullptr, &size, &devID);
     return static_cast<unsigned int>(devID);
@@ -2522,7 +2522,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioHardwarePropertyDefaultInputDevice,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     AudioObjectGetPropertyData(kAudioObjectSystemObject, &prop, 0, nullptr, &size, &devID);
     return static_cast<unsigned int>(devID);
@@ -2535,7 +2535,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress nameProp = {
         kAudioObjectPropertyName,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     if (AudioObjectGetPropertyData(static_cast<AudioDeviceID>(deviceID), &nameProp, 0, nullptr, &nameSize, &nameRef) == noErr && nameRef != nullptr) {
         return CFBridgingRelease(nameRef);
@@ -2558,7 +2558,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioHardwarePropertyTranslateUIDToDevice,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &prop, 0, nullptr, &size, &translation) != noErr) {
         return kAudioObjectUnknown;
@@ -2647,7 +2647,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress availProp = {
         kAudioDevicePropertyAvailableNominalSampleRates,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     UInt32 availSize = 0;
     if (AudioObjectGetPropertyDataSize(dev, &availProp, 0, nullptr, &availSize) == noErr && availSize >= sizeof(AudioValueRange)) {
@@ -2695,7 +2695,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress rangeProp = {
         kAudioDevicePropertyBufferFrameSizeRange,
         kAudioDevicePropertyScopeOutput,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     AudioValueRange range = { 32.0, 2048.0 };
     UInt32 rangeSize = sizeof(AudioValueRange);
@@ -2745,14 +2745,14 @@ static bool halIsAlive(AudioDeviceID dev) {
     const AudioObjectPropertyScope scope = isInput ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput;
 
     Boolean srSettable = false;
-    AudioObjectPropertyAddress srProp = { kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    AudioObjectPropertyAddress srProp = { kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, static_cast<AudioObjectPropertyElement>(0) };
     if (AudioObjectIsPropertySettable(dev, &srProp, &srSettable) != noErr || !srSettable) {
         srProp.mScope = scope;
         AudioObjectIsPropertySettable(dev, &srProp, &srSettable);
     }
 
     Boolean bufSettable = false;
-    AudioObjectPropertyAddress bufProp = { kAudioDevicePropertyBufferFrameSize, scope, kAudioObjectPropertyElementMain };
+    AudioObjectPropertyAddress bufProp = { kAudioDevicePropertyBufferFrameSize, scope, static_cast<AudioObjectPropertyElement>(0) };
     if (AudioObjectIsPropertySettable(dev, &bufProp, &bufSettable) != noErr || !bufSettable) {
         bufProp.mScope = kAudioObjectPropertyScopeGlobal;
         AudioObjectIsPropertySettable(dev, &bufProp, &bufSettable);
@@ -2781,7 +2781,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioDevicePropertyBufferFrameSize,
         kAudioDevicePropertyScopeOutput,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     if (AudioObjectGetPropertyData(static_cast<AudioDeviceID>(deviceID), &prop, 0, nullptr, &size, &frames) != noErr) {
         prop.mScope = kAudioObjectPropertyScopeGlobal;
@@ -2799,7 +2799,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress rangeProp = {
         kAudioDevicePropertyBufferFrameSizeRange,
         kAudioDevicePropertyScopeOutput,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     AudioValueRange range = { 32.0, 4096.0 };
     UInt32 rangeSize = sizeof(AudioValueRange);
@@ -2824,7 +2824,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioDevicePropertyBufferFrameSize,
         kAudioDevicePropertyScopeOutput,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     Boolean settable = false;
     if (AudioObjectIsPropertySettable(dev, &prop, &settable) != noErr || !settable) {
@@ -2847,7 +2847,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioDevicePropertyNominalSampleRate,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     if (AudioObjectGetPropertyData(static_cast<AudioDeviceID>(deviceID), &prop, 0, nullptr, &size, &sr) != noErr || sr <= 0.0) {
         prop.mScope = kAudioDevicePropertyScopeOutput;
@@ -2870,7 +2870,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress availProp = {
         kAudioDevicePropertyAvailableNominalSampleRates,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     UInt32 availSize = 0;
     if (AudioObjectGetPropertyDataSize(dev, &availProp, 0, nullptr, &availSize) == noErr && availSize >= sizeof(AudioValueRange)) {
@@ -2899,7 +2899,7 @@ static bool halIsAlive(AudioDeviceID dev) {
     AudioObjectPropertyAddress prop = {
         kAudioDevicePropertyNominalSampleRate,
         kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
+        static_cast<AudioObjectPropertyElement>(0)
     };
     Boolean settable = false;
     if (AudioObjectIsPropertySettable(dev, &prop, &settable) != noErr || !settable) {

@@ -204,7 +204,7 @@ final class AudioMidiEngine {
             var addr = AudioObjectPropertyAddress(
                 mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                 mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
+                mElement: AudioObjectPropertyElement(0)
             )
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, audioQueue, block)
         }
@@ -212,7 +212,7 @@ final class AudioMidiEngine {
             var addr = AudioObjectPropertyAddress(
                 mSelector: kAudioHardwarePropertyDefaultInputDevice,
                 mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
+                mElement: AudioObjectPropertyElement(0)
             )
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, audioQueue, block)
         }
@@ -220,7 +220,7 @@ final class AudioMidiEngine {
             var addr = AudioObjectPropertyAddress(
                 mSelector: kAudioHardwarePropertyDevices,
                 mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
+                mElement: AudioObjectPropertyElement(0)
             )
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, audioQueue, block)
         }
@@ -830,7 +830,7 @@ final class AudioMidiEngine {
         var addrOut = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultOutputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioObjectPropertyElement(0)
         )
         let outBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self = self else { return }
@@ -846,7 +846,7 @@ final class AudioMidiEngine {
         var addrIn = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultInputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioObjectPropertyElement(0)
         )
         let inBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self = self else { return }
@@ -858,7 +858,7 @@ final class AudioMidiEngine {
         var addrDevs = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioObjectPropertyElement(0)
         )
         let devsBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self = self else { return }

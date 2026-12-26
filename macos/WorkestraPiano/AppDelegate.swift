@@ -13,7 +13,7 @@ final class WebUIURLSchemeHandler: NSObject, WKURLSchemeHandler {
 
         let reqPath = url.path.isEmpty ? "/index.html" : url.path
         var mimeNS: NSString? = nil
-        guard let data = WorkestraDSP.embeddedWebUIData(forPath: reqPath, mimeType: &mimeNS) else {
+        guard let data = WorkestraNativeDSP.embeddedWebUIData(forPath: reqPath, mimeType: &mimeNS) else {
             let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
             urlSchemeTask.didReceive(response)
             urlSchemeTask.didReceive(Data("Not Found".utf8))

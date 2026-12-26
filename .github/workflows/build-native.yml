@@ -119,6 +119,9 @@ jobs:
           cat > build-xcode/ci.xcconfig << 'EOF'
           GCC_PREPROCESSOR_DEFINITIONS = $(inherited) NORD_HAS_STB_VORBIS=1
           HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT)/../vendor/stb $(SRCROOT)/../Source
+          MACOSX_DEPLOYMENT_TARGET = 10.15
+          MACOSX_DEPLOYMENT_TARGET[arch=arm64] = 11.0
+          MACOSX_DEPLOYMENT_TARGET[arch=x86_64] = 10.15
           EOF
 
           build_mac_variant() {
@@ -139,7 +142,6 @@ jobs:
               -xcconfig build-xcode/ci.xcconfig \
               ARCHS="${archs}" \
               ONLY_ACTIVE_ARCH=NO \
-              MACOSX_DEPLOYMENT_TARGET=10.15 \
               CODE_SIGN_IDENTITY="-" \
               CODE_SIGNING_ALLOWED=YES \
               CODE_SIGNING_REQUIRED=NO \
@@ -147,8 +149,10 @@ jobs:
               -quiet \
               clean build 2>&1 | tee "${log_file}"; then
               echo "::error::xcodebuild failed for ${label} (${archs})"
+              echo "=== Filtered Errors (${label}) ==="
+              grep -E "error:|fatal error:|BUILD FAILED" "${log_file}" | head -n 60 || true
               echo "=== Full xcodebuild Log Tail (${label}) ==="
-              tail -n 100 "${log_file}"
+              tail -n 60 "${log_file}"
               return 1
             fi
 
