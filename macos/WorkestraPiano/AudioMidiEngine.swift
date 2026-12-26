@@ -2428,10 +2428,18 @@ final class AudioMidiEngine {
             try fh.seek(toOffset: UInt64(start))
         }
         let data: Data
-        if end > start {
-            data = try fh.read(upToCount: end - start) ?? Data()
+        if #available(macOS 10.15.4, *) {
+            if end > start {
+                data = try fh.read(upToCount: end - start) ?? Data()
+            } else {
+                data = try fh.readToEnd() ?? Data()
+            }
         } else {
-            data = try fh.readToEnd() ?? Data()
+            if end > start {
+                data = fh.readData(ofLength: end - start)
+            } else {
+                data = fh.readDataToEndOfFile()
+            }
         }
         return ["base64": data.base64EncodedString()]
     }
