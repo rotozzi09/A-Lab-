@@ -83,7 +83,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSData *)embeddedWebUIDataForPath:(NSString *)path mimeType:(NSString * _Nullable * _Nullable)mimeOut;
 
 // Nord backup/restore archive (.ns4b/.ns3fb/.ns3b/.ns2b/.ne6b/.ne5b/.nl4b) extractor
-+ (NSDictionary<NSString *, id> *)extractNordBackupFromPath:(NSString *)backupPath outputDirectory:(NSString *)outputDir;
++ (NSDictionary<NSString *, id> *)extractNordBackupFromPath:(NSString *)backupPath outputDirectory:(NSString *)outputDir NS_SWIFT_NAME(extractNordBackup(fromPath:outputDirectory:));
 
 // CoreAudio HAL device management
 + (NSArray<NSDictionary<NSString *, id> *> *)listOutputDevices;
