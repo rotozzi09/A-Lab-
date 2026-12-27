@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -365,10 +366,17 @@ int main() {
         appendU32(zipBytes, cdOff);
         appendU16(zipBytes, 0);
 
+#ifdef _WIN32
+        const char* envTmp = std::getenv("TEMP");
+        const std::string tmpDir = (envTmp && *envTmp) ? std::string(envTmp) : std::string(".");
+        const std::string tmpBackup = tmpDir + "\\workestra_smoke_test.ns4b";
+        const std::string tmpCache = tmpDir + "\\workestra_smoke_cache";
+#else
         const std::string tmpBackup = "/tmp/workestra_smoke_test.ns4b";
         const std::string tmpCache = "/tmp/workestra_smoke_cache";
+#endif
         {
-            std::ofstream ofs(tmpBackup, std::ios::binary | std::ios::trunc);
+            std::ofstream ofs = nord::detail::openOutputBinary(tmpBackup);
             ofs.write(reinterpret_cast<const char*>(zipBytes.data()), static_cast<std::streamsize>(zipBytes.size()));
         }
         const auto extRes = nord::extractNordBackup(tmpBackup, tmpCache);
@@ -386,8 +394,10 @@ int main() {
             return 13;
         }
         for (const auto& e : extRes.entries) {
-            std::ifstream checkIfs(e.path, std::ios::binary);
+            std::ifstream checkIfs = nord::detail::openInputBinary(e.path);
+            checkIfs.seekg(0, std::ios::beg);
             std::string got((std::istreambuf_iterator<char>(checkIfs)), std::istreambuf_iterator<char>());
+            checkIfs.close();
             nord::detail::removeFileQuiet(e.path);
             const std::string expected = (e.kind == "piano") ? pnoStr : smpStr;
             if (got != expected) {

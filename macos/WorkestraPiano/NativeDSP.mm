@@ -1452,10 +1452,11 @@ static inline void copyFixedStr(char *dst, size_t dstCap, NSString * _Nullable s
     dst[dstCap - 1] = '\0';
 }
 
+static constexpr uint32_t kCmdCapacity = 2048u;
+
 @implementation WorkestraNativeDSP {
     os_unfair_lock _lock;
     os_unfair_lock _cmdProducerLock;
-    static constexpr uint32_t kCmdCapacity = 2048u;
     std::array<DspCmd, kCmdCapacity> _cmdRing;
     std::atomic<uint32_t> _cmdWrite;
     std::atomic<uint32_t> _cmdRead;
