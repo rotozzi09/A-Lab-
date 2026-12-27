@@ -247,7 +247,7 @@ void CrossPlatformHost::setSynthParams(float cutoff, float attackSec, float rele
 void CrossPlatformHost::setFxParam(const std::string& param, float value, const std::string& strValue, const std::string& section, const std::string& layer) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (param == "master") {
-        fx_.setMaster(value * value * 1.2f);
+        fx_.setMaster(value * value * 1.75f);
     } else if (param == "bass") {
         fx_.setBass(value);
     } else if (param == "mid") {
@@ -402,7 +402,7 @@ Sf2RenderParams CrossPlatformHost::buildParamsLocked(double sampleRate) const no
     params.synthAttack = synthAttack_;
     params.synthRelease = synthRelease_;
     params.maxActiveVoices = studioMode_.load(std::memory_order_relaxed) ? 128 : 80;
-    params.useHermiteInterpolation = true;
+    params.useHermiteInterpolation = studioMode_.load(std::memory_order_relaxed);
     return params;
 }
 
@@ -507,12 +507,12 @@ void CrossPlatformHost::renderStereo(float* outL, float* outR, int numFrames, do
         }
 
         // Master FX chain (Mod1 -> Chorus -> Compressor -> 3-Band EQ -> Delay -> Reverb)
-        fx_.processMaster(dstL, dstR, scratchModL_.data(), scratchModR_.data(), chunk);
+        fx_.processMaster(dstL, dstR, scratchModL_.data(), scratchModR_.data(), chunk, false);
 
         const float masterG = fx_.getMaster();
         for (int i = 0; i < chunk; ++i) {
-            dstL[i] *= masterG;
-            dstR[i] *= masterG;
+            dstL[i] = MasterFxChain::softLimit(dstL[i] * masterG);
+            dstR[i] = MasterFxChain::softLimit(dstR[i] * masterG);
         }
         offset += chunk;
     }

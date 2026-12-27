@@ -14,15 +14,15 @@ final class AudioMidiEngine {
     private var cpuTimer: DispatchSourceTimer?
     private var smoothedCpuLoad: Double = 0.0
     private var lastCpuSentPercent: Int = -1
+    private var cpuTickCounter: Int = 0
 
     private var engine = AVAudioEngine()
     private var dsp: WorkestraNativeDSP!
     private var sourceNode: AVAudioSourceNode?
     private var fixedNodes: [AVAudioNode] = []
-    private var meterTapInstalled = false
     private var isRebuildingGraph = false
     private var graphTier: Int = 0
-    private var masterVolume: Float = 0.768
+    private var masterVolume: Float = 1.12
     private var configObserver: NSObjectProtocol?
     private var defaultDeviceListenerBlock: AudioObjectPropertyListenerBlock?
     private var pendingReconfigWorkItem: DispatchWorkItem?
@@ -65,8 +65,7 @@ final class AudioMidiEngine {
     private var savedMissingInputUID: String?
     private var activeOutputChannels: [Int]? = nil // nil = all enabled
     private var activeInputChannels: [Int]? = nil  // nil = all enabled
-    private var targetBufferFrames: Int = 256
-    private var lastMeterSent: CFAbsoluteTime = 0
+    private var targetBufferFrames: Int = 512
     private var lastMeterWasZero: Bool = true
     private var lastVisualMidiCC: CFAbsoluteTime = 0
     private var devicesListenerBlock: AudioObjectPropertyListenerBlock?
@@ -223,10 +222,6 @@ final class AudioMidiEngine {
                 mElement: AudioObjectPropertyElement(0)
             )
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, audioQueue, block)
-        }
-        if meterTapInstalled {
-            preFxBus.removeTap(onBus: 0)
-            meterTapInstalled = false
         }
         engine.stop()
         if midiClient != 0 {
@@ -457,10 +452,6 @@ final class AudioMidiEngine {
             lastRebuildAt = CFAbsoluteTimeGetCurrent()
         }
 
-        if meterTapInstalled {
-            preFxBus.removeTap(onBus: 0)
-            meterTapInstalled = false
-        }
         if engine.isRunning {
             engine.stop()
         }
@@ -728,44 +719,6 @@ final class AudioMidiEngine {
                 engine.connect(reverbUnit, to: engine.mainMixerNode, format: fmt)
             }
             engine.connect(engine.mainMixerNode, to: engine.outputNode, format: nil)
-
-            preFxBus.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buffer, _ in
-                guard let self = self else { return }
-                let now = CFAbsoluteTimeGetCurrent()
-                if now - self.lastMeterSent < 0.09 { return }
-                self.lastMeterSent = now
-
-                let frames = Int(buffer.frameLength)
-                var peak: Float = 0.0
-                if let chData = buffer.floatChannelData {
-                    let chCount = Int(buffer.format.channelCount)
-                    for c in 0..<chCount {
-                        let samples = chData[c]
-                        var i = 0
-                        while i < frames {
-                            let v = abs(samples[i])
-                            if v > peak { peak = v }
-                            i += 16
-                        }
-                    }
-                }
-                peak *= self.engine.mainMixerNode.outputVolume
-                let dspPeak = self.dsp.consumeMeterPeak() * self.engine.mainMixerNode.outputVolume
-                let finalPeak = max(peak, dspPeak)
-                if finalPeak < 0.001 {
-                    if self.lastMeterWasZero { return }
-                    self.lastMeterWasZero = true
-                    DispatchQueue.main.async {
-                        self.emitEvent("meter", ["peak": Float(0.0)])
-                    }
-                    return
-                }
-                self.lastMeterWasZero = false
-                DispatchQueue.main.async {
-                    self.emitEvent("meter", ["peak": finalPeak])
-                }
-            }
-            meterTapInstalled = true
         }
 
         engine.mainMixerNode.outputVolume = masterVolume
@@ -781,10 +734,6 @@ final class AudioMidiEngine {
         } catch {
             lastAudioError = "Tier \(tier): \(error.localizedDescription)"
             NSLog("WorkestraPiano CoreAudio start error (tier %d): %@", tier, error.localizedDescription)
-            if meterTapInstalled {
-                preFxBus.removeTap(onBus: 0)
-                meterTapInstalled = false
-            }
             if useDiscrete {
                 detachDiscreteNodes()
                 lastAudioWarning = "Modo multicanal discreto rejeitado pelo driver (\(error.localizedDescription)); operando em estéreo 1+2."
@@ -802,6 +751,7 @@ final class AudioMidiEngine {
 
     private func reapplyLoadedSamplers() {
         for (key, st) in samplerStates {
+            if dsp.hasNativeBankSlot(key) { continue }
             guard let url = st.url, FileManager.default.fileExists(atPath: url.path) else { continue }
             let parts = key.split(separator: ":")
             guard parts.count == 2 else { continue }
@@ -926,18 +876,38 @@ final class AudioMidiEngine {
 
     private func startCpuMonitor() {
         cpuTimer?.cancel()
+        cpuTickCounter = 0
         let timer = DispatchSource.makeTimerSource(queue: cpuQueue)
-        timer.schedule(deadline: .now() + 0.3, repeating: 0.5, leeway: .milliseconds(100))
+        timer.schedule(deadline: .now() + 0.25, repeating: 0.08, leeway: .milliseconds(25))
         timer.setEventHandler { [weak self] in
             guard let self = self, let dsp = self.dsp else { return }
-            let raw = Double(dsp.consumeCpuLoad())
-            let alpha = raw > self.smoothedCpuLoad ? 0.5 : 0.25
-            self.smoothedCpuLoad = self.smoothedCpuLoad * (1.0 - alpha) + raw * alpha
-            let pct = max(0, min(100, Int(self.smoothedCpuLoad.rounded())))
-            if pct != self.lastCpuSentPercent {
-                self.lastCpuSentPercent = pct
+            let finalPeak = dsp.consumeMeterPeak() * self.masterVolume
+            if finalPeak < 0.001 {
+                if !self.lastMeterWasZero {
+                    self.lastMeterWasZero = true
+                    DispatchQueue.main.async {
+                        self.emitEvent("meter", ["peak": Float(0.0)])
+                    }
+                }
+            } else {
+                self.lastMeterWasZero = false
                 DispatchQueue.main.async {
-                    self.emitEvent("cpuLoad", ["percent": pct])
+                    self.emitEvent("meter", ["peak": finalPeak])
+                }
+            }
+
+            self.cpuTickCounter += 1
+            if self.cpuTickCounter >= 6 {
+                self.cpuTickCounter = 0
+                let raw = Double(dsp.consumeCpuLoad())
+                let alpha = raw > self.smoothedCpuLoad ? 0.5 : 0.25
+                self.smoothedCpuLoad = self.smoothedCpuLoad * (1.0 - alpha) + raw * alpha
+                let pct = max(0, min(100, Int(self.smoothedCpuLoad.rounded())))
+                if pct != self.lastCpuSentPercent {
+                    self.lastCpuSentPercent = pct
+                    DispatchQueue.main.async {
+                        self.emitEvent("cpuLoad", ["percent": pct])
+                    }
                 }
             }
         }
@@ -1373,10 +1343,6 @@ final class AudioMidiEngine {
         return audioQueue.sync {
             lastAudioWarning = nil
             lastAudioError = nil
-            if meterTapInstalled {
-                preFxBus.removeTap(onBus: 0)
-                meterTapInstalled = false
-            }
             engine.stop()
             engine.reset()
             detachAllFromCurrentEngine()
@@ -1754,8 +1720,10 @@ final class AudioMidiEngine {
             }
         }
 
-        // Throttle continuous controller visual IPC only during normal playing (never during MIDI Learn)
-        let isHighRateCC = !learnActive && willHandleNatively && ((cmd == 0xB0 && d1 != 64) || cmd == 0xE0)
+        // Throttle high-rate continuous controller visual IPC only during normal playing, never dropping endpoints (0/127 or Pitch Bend center)
+        let isPbCenter = (cmd == 0xE0) && abs(((Int(d2) << 7) | Int(d1)) - 8192) <= 64
+        let isCcEndpoint = (cmd == 0xB0) && (d2 == 0 || d2 == 127)
+        let isHighRateCC = !learnActive && willHandleNatively && ((cmd == 0xB0 && d1 != 64 && !isCcEndpoint) || (cmd == 0xE0 && !isPbCenter))
         if isHighRateCC {
             let now = CFAbsoluteTimeGetCurrent()
             if now - lastVisualMidiCC < 0.06 { return }
@@ -1967,14 +1935,14 @@ final class AudioMidiEngine {
             }
         } else if cmd == 0xB0 && d1 == 1 {
             let val = Double(d2) / 127.0
-            for sec in ["organ", "piano", "synth", "strings"] where sectionOn[sec] == true {
+            for sec in ["organ", "piano", "synth", "strings"] {
                 setModWheel(section: sec, layer: "A", value: val)
                 setModWheel(section: sec, layer: "B", value: val)
             }
         } else if cmd == 0xE0 {
             let raw = (Int(d2) << 7) | Int(d1)
             let x = Double(raw - 8192) / 8192.0
-            for sec in ["organ", "piano", "synth", "strings"] where sectionOn[sec] == true {
+            for sec in ["organ", "piano", "synth", "strings"] {
                 setPitchBend(section: sec, layer: "A", raw: raw, semis: x * 2.0)
                 setPitchBend(section: sec, layer: "B", raw: raw, semis: x * 2.0)
             }
@@ -2444,6 +2412,31 @@ final class AudioMidiEngine {
         return ["base64": data.base64EncodedString()]
     }
 
+    func extractNordBackup(name: String, path: String?, base64: String?) throws -> [String: Any] {
+        let backupsDir = convertedCacheURL.appendingPathComponent("NordBackups", isDirectory: true)
+        try? FileManager.default.createDirectory(at: backupsDir, withIntermediateDirectories: true)
+
+        let sourcePath: String
+        var tempURL: URL? = nil
+        if let path = path, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
+            sourcePath = path
+        } else if let base64 = base64, let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) {
+            let safe = name.replacingOccurrences(of: "[^a-zA-Z0-9._-]", with: "_", options: .regularExpression)
+            let tmp = backupsDir.appendingPathComponent("upload_\(UUID().uuidString)_\(safe.isEmpty ? "backup.ns4b" : safe)")
+            try data.write(to: tmp, options: .atomic)
+            sourcePath = tmp.path
+            tempURL = tmp
+        } else {
+            throw NSError(domain: "WorkestraPiano", code: 30, userInfo: [NSLocalizedDescriptionKey: "Arquivo de backup Nord não encontrado."])
+        }
+        defer {
+            if let tmp = tempURL {
+                try? FileManager.default.removeItem(at: tmp)
+            }
+        }
+        return WorkestraNativeDSP.extractNordBackup(fromPath: sourcePath, outputDirectory: backupsDir.path)
+    }
+
     private func loadSoundFont(section: String, layer: String, name: String, path: String?, base64: String?, bank: Int, preset: Int) throws -> [String: Any] {
         let resolvedURL: URL
         if let path = path, FileManager.default.fileExists(atPath: path) {
@@ -2526,7 +2519,7 @@ final class AudioMidiEngine {
 
         let secGain: (String) -> Float = { sec in
             let v = self.sectionLevels[sec] ?? 0.8
-            return v * v * 1.4
+            return v * v * 1.65
         }
 
         let pGainA = (sectionOn["piano"] == true && layerRouting["piano"]?["A"]?.on == true && samplerStates["piano:A"]?.active == true)
@@ -2583,7 +2576,7 @@ final class AudioMidiEngine {
             let sr = (payload["sampleRate"] as? NSNumber)?.doubleValue ?? 44100.0
             return setSampleRate(sr)
         case "setBufferSamples":
-            return setBufferSamples((payload["samples"] as? NSNumber)?.intValue ?? 256)
+            return setBufferSamples((payload["samples"] as? NSNumber)?.intValue ?? 512)
         case "restartAudioEngine":
             return restartAudioEngine()
         case "resetAudioDevice":
@@ -2644,6 +2637,12 @@ final class AudioMidiEngine {
                 path: payload["path"] as? String ?? "",
                 start: (payload["start"] as? NSNumber)?.intValue ?? 0,
                 end: (payload["end"] as? NSNumber)?.intValue ?? -1
+            )
+        case "extractNordBackup":
+            return try extractNordBackup(
+                name: payload["name"] as? String ?? "backup.ns4b",
+                path: payload["path"] as? String,
+                base64: payload["base64"] as? String
             )
         case "loadSound":
             return try loadSoundFont(
@@ -2886,8 +2885,9 @@ final class AudioMidiEngine {
 
         switch param {
         case "master":
-            masterVolume = Float(val * val * 1.2)
+            masterVolume = Float(val * val * 1.75)
             engine.mainMixerNode.outputVolume = masterVolume
+            multiOutputMixer?.outputVolume = masterVolume
         case "bass", "mid", "treble", "comp", "chorus",
              "delay", "delayTime", "delayFeedback", "delayMode",
              "reverb", "reverbType", "reverbSize", "reverbTone",

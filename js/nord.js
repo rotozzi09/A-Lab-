@@ -910,3 +910,340 @@ export async function nordToSf2(bytes, { name, onProgress } = {}) {
   if (onProgress) onProgress(1);
   return { ...r, kind };
 }
+
+// -------------------- Nord Backup (.ns4b / .ns3fb / .ns3b / .ns2b / .ne6b / .ne5b / .nl4b) --------------------
+
+const ZIP_LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+const ZIP_LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+const ZIP_DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+const ZIP_DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+const ZIP_CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+function buildCanonicalTree(lengths, numSyms) {
+  const counts = new Uint16Array(16);
+  for (let i = 0; i < numSyms; i++) {
+    const l = lengths[i];
+    if (l > 15) throw new Error("Tabela Huffman inválida no backup");
+    if (l > 0) counts[l]++;
+  }
+  const offs = new Uint16Array(16);
+  for (let len = 1; len < 15; len++) offs[len + 1] = offs[len] + counts[len];
+  const symbols = new Uint16Array(offs[15] + counts[15]);
+  for (let sym = 0; sym < numSyms; sym++) {
+    const l = lengths[sym];
+    if (l !== 0) symbols[offs[l]++] = sym;
+  }
+  return { counts, symbols };
+}
+
+function inflateRawBytes(src, expectedLen = 0) {
+  let pos = 0;
+  let bitBuf = 0;
+  let bitCount = 0;
+
+  const readBit = () => {
+    if (bitCount === 0) {
+      if (pos >= src.length) throw new Error("DEFLATE truncado");
+      bitBuf = src[pos++];
+      bitCount = 8;
+    }
+    const b = bitBuf & 1;
+    bitBuf >>>= 1;
+    bitCount--;
+    return b;
+  };
+  const readBits = (n) => {
+    if (n === 0) return 0;
+    while (bitCount < n) {
+      if (pos >= src.length) throw new Error("DEFLATE truncado");
+      bitBuf |= src[pos++] << bitCount;
+      bitCount += 8;
+    }
+    const v = bitBuf & ((1 << n) - 1);
+    bitBuf >>>= n;
+    bitCount -= n;
+    return v;
+  };
+  const alignByte = () => {
+    const drop = bitCount & 7;
+    bitBuf >>>= drop;
+    bitCount -= drop;
+  };
+  const decodeSym = (tbl) => {
+    let code = 0, first = 0, index = 0;
+    const { counts, symbols } = tbl;
+    for (let len = 1; len <= 15; len++) {
+      code |= readBit();
+      const cnt = counts[len];
+      if (code - cnt < first) return symbols[index + (code - first)];
+      index += cnt;
+      first = (first + cnt) << 1;
+      code <<= 1;
+    }
+    throw new Error("Código Huffman corrompido no backup");
+  };
+
+  let out = new Uint8Array(expectedLen > 0 ? expectedLen : Math.max(1024, src.length * 2));
+  let outLen = 0;
+  const ensureCap = (add) => {
+    if (outLen + add <= out.length) return;
+    let nextCap = out.length * 2;
+    while (nextCap < outLen + add) nextCap *= 2;
+    const next = new Uint8Array(nextCap);
+    next.set(out.subarray(0, outLen));
+    out = next;
+  };
+
+  let fixedLit = null, fixedDist = null;
+  const ensureFixed = () => {
+    if (fixedLit) return;
+    const ll = new Uint8Array(288);
+    ll.fill(8, 0, 144);
+    ll.fill(9, 144, 256);
+    ll.fill(7, 256, 280);
+    ll.fill(8, 280, 288);
+    fixedLit = buildCanonicalTree(ll, 288);
+    const dl = new Uint8Array(32);
+    dl.fill(5);
+    fixedDist = buildCanonicalTree(dl, 32);
+  };
+
+  let bfinal = 0;
+  do {
+    bfinal = readBit();
+    const btype = readBits(2);
+    if (btype === 0) {
+      alignByte();
+      while (bitCount >= 8) { pos--; bitCount -= 8; }
+      bitBuf = 0; bitCount = 0;
+      if (pos + 4 > src.length) throw new Error("Bloco DEFLATE armazenado inválido");
+      const len = src[pos] | (src[pos + 1] << 8);
+      const nlen = src[pos + 2] | (src[pos + 3] << 8);
+      pos += 4;
+      if ((len ^ 0xFFFF) !== nlen || pos + len > src.length) throw new Error("Bloco armazenado corrompido");
+      ensureCap(len);
+      out.set(src.subarray(pos, pos + len), outLen);
+      outLen += len;
+      pos += len;
+    } else if (btype === 1 || btype === 2) {
+      let litTbl, distTbl;
+      if (btype === 1) {
+        ensureFixed();
+        litTbl = fixedLit;
+        distTbl = fixedDist;
+      } else {
+        const hlit = readBits(5) + 257;
+        const hdist = readBits(5) + 1;
+        const hclen = readBits(4) + 4;
+        const clLens = new Uint8Array(19);
+        for (let i = 0; i < hclen; i++) clLens[ZIP_CL_ORDER[i]] = readBits(3);
+        const clTree = buildCanonicalTree(clLens, 19);
+        const lengths = new Uint8Array(hlit + hdist);
+        let idx = 0;
+        while (idx < lengths.length) {
+          const sym = decodeSym(clTree);
+          if (sym < 16) lengths[idx++] = sym;
+          else {
+            let rep = 0, val = 0;
+            if (sym === 16) { rep = 3 + readBits(2); val = lengths[idx - 1]; }
+            else if (sym === 17) { rep = 3 + readBits(3); }
+            else { rep = 11 + readBits(7); }
+            while (rep-- > 0 && idx < lengths.length) lengths[idx++] = val;
+          }
+        }
+        litTbl = buildCanonicalTree(lengths.subarray(0, hlit), hlit);
+        distTbl = buildCanonicalTree(lengths.subarray(hlit), hdist);
+      }
+
+      for (;;) {
+        const sym = decodeSym(litTbl);
+        if (sym < 256) {
+          ensureCap(1);
+          out[outLen++] = sym;
+        } else if (sym === 256) {
+          break;
+        } else {
+          const li = sym - 257;
+          const matchLen = ZIP_LEN_BASE[li] + readBits(ZIP_LEN_EXTRA[li]);
+          const di = decodeSym(distTbl);
+          const dist = ZIP_DIST_BASE[di] + readBits(ZIP_DIST_EXTRA[di]);
+          if (dist <= 0 || dist > outLen) throw new Error("Distância LZ77 inválida no backup");
+          ensureCap(matchLen);
+          for (let k = 0; k < matchLen; k++) {
+            out[outLen] = out[outLen - dist];
+            outLen++;
+          }
+        }
+      }
+    } else {
+      throw new Error("Bloco DEFLATE reservado não suportado");
+    }
+  } while (!bfinal);
+
+  return outLen === out.length ? out : out.subarray(0, outLen);
+}
+
+const u64LE = (dv, o) => dv.getUint32(o, true) + dv.getUint32(o + 4, true) * 4294967296;
+
+/**
+ * Extrai bancos (.npno, .nsmp, .nsmp3, .nsmp4, .sf2, .wav, etc.) de um arquivo de backup Nord (.ns4b/.ns3fb/.ns3b/.ns2b/.ne6b/.ne5b/.nl4b).
+ */
+export async function extractNordBackup(fileOrBlob, { onProgress } = {}) {
+  const fileSize = fileOrBlob.size || 0;
+  if (fileSize < 22) throw new Error("Arquivo de backup Nord muito pequeno ou inválido.");
+
+  const tailSize = Math.min(fileSize, 65558);
+  const tailStart = fileSize - tailSize;
+  const tailBuf = new Uint8Array(await fileOrBlob.slice(tailStart, fileSize).arrayBuffer());
+  const tailDv = new DataView(tailBuf.buffer, tailBuf.byteOffset, tailBuf.byteLength);
+
+  let eocdPos = -1;
+  for (let i = tailBuf.length - 22; i >= 0; i--) {
+    if (tailBuf[i] === 0x50 && tailBuf[i + 1] === 0x4b && tailBuf[i + 2] === 0x05 && tailBuf[i + 3] === 0x06) {
+      const commentLen = tailDv.getUint16(i + 20, true);
+      if (i + 22 + commentLen === tailBuf.length) {
+        eocdPos = i;
+        break;
+      }
+    }
+  }
+  if (eocdPos < 0) throw new Error("Arquivo não reconhecido como backup Nord ZIP (.ns4b).");
+
+  let totalEntries = tailDv.getUint16(eocdPos + 10, true);
+  let cdSize = tailDv.getUint32(eocdPos + 12, true);
+  let cdOffset = tailDv.getUint32(eocdPos + 16, true);
+
+  const eocdAbs = tailStart + eocdPos;
+  if (eocdAbs >= 20) {
+    const locBuf = new Uint8Array(await fileOrBlob.slice(eocdAbs - 20, eocdAbs).arrayBuffer());
+    if (locBuf[0] === 0x50 && locBuf[1] === 0x4b && locBuf[2] === 0x06 && locBuf[3] === 0x07) {
+      const locDv = new DataView(locBuf.buffer, locBuf.byteOffset, locBuf.byteLength);
+      const z64Off = u64LE(locDv, 8);
+      if (z64Off + 56 <= fileSize) {
+        const z64Buf = new Uint8Array(await fileOrBlob.slice(z64Off, z64Off + 56).arrayBuffer());
+        if (z64Buf[0] === 0x50 && z64Buf[1] === 0x4b && z64Buf[2] === 0x06 && z64Buf[3] === 0x06) {
+          const z64Dv = new DataView(z64Buf.buffer, z64Buf.byteOffset, z64Buf.byteLength);
+          totalEntries = u64LE(z64Dv, 32);
+          cdSize = u64LE(z64Dv, 40);
+          cdOffset = u64LE(z64Dv, 48);
+        }
+      }
+    }
+  }
+
+  const cdBytes = new Uint8Array(await fileOrBlob.slice(cdOffset, cdOffset + cdSize).arrayBuffer());
+  const cdDv = new DataView(cdBytes.buffer, cdBytes.byteOffset, cdBytes.byteLength);
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+
+  const targets = [];
+  const usedNames = new Set();
+  let programCount = 0;
+  let skippedCount = 0;
+
+  let pos = 0;
+  let parsed = 0;
+  while (pos + 46 <= cdBytes.length && parsed < totalEntries + 1024) {
+    if (cdBytes[pos] !== 0x50 || cdBytes[pos + 1] !== 0x4b || cdBytes[pos + 2] !== 0x01 || cdBytes[pos + 3] !== 0x02) break;
+    parsed++;
+    const flags = cdDv.getUint16(pos + 8, true);
+    const method = cdDv.getUint16(pos + 10, true);
+    let compSize = cdDv.getUint32(pos + 20, true);
+    let uncompSize = cdDv.getUint32(pos + 24, true);
+    const nameLen = cdDv.getUint16(pos + 28, true);
+    const extraLen = cdDv.getUint16(pos + 30, true);
+    const commentLen = cdDv.getUint16(pos + 32, true);
+    let localOff = cdDv.getUint32(pos + 42, true);
+    const nextPos = pos + 46 + nameLen + extraLen + commentLen;
+    if (nextPos > cdBytes.length) break;
+
+    const archivePath = decoder.decode(cdBytes.subarray(pos + 46, pos + 46 + nameLen)).replace(/\\/g, "/");
+    let ep = pos + 46 + nameLen;
+    const extraEnd = ep + extraLen;
+    while (ep + 4 <= extraEnd) {
+      const tag = cdDv.getUint16(ep, true);
+      const sz = cdDv.getUint16(ep + 2, true);
+      if (ep + 4 + sz > extraEnd) break;
+      if (tag === 0x0001) {
+        let zp = ep + 4;
+        const ze = ep + 4 + sz;
+        if (uncompSize === 0xFFFFFFFF && zp + 8 <= ze) { uncompSize = u64LE(cdDv, zp); zp += 8; }
+        if (compSize === 0xFFFFFFFF && zp + 8 <= ze) { compSize = u64LE(cdDv, zp); zp += 8; }
+        if (localOff === 0xFFFFFFFF && zp + 8 <= ze) { localOff = u64LE(cdDv, zp); }
+        break;
+      }
+      ep += 4 + sz;
+    }
+    pos = nextPos;
+
+    if (!archivePath || archivePath.endsWith("/")) continue;
+    const extM = archivePath.match(/\.([^./]+)$/);
+    const ext = extM ? extM[1].toLowerCase() : "";
+    let kind = "";
+    if (ext === "npno") kind = "piano";
+    else if (ext === "nsmp" || ext === "nsmp3" || ext === "nsmp4") kind = "sample";
+    else if (/^(sf2|sf3|sfz|svz|wav|aif|aiff|flac|ogg|mp3)$/.test(ext)) kind = "audio";
+    else {
+      if (/^(ns4p|ns4l|ns4s|ns3p|ns3f|ns3l|ns2p|ns2l|ns2s|ne6p|ne5p|nl4p)$/.test(ext)) programCount++;
+      else skippedCount++;
+      continue;
+    }
+
+    if ((flags & 1) !== 0 || (method !== 0 && method !== 8)) {
+      skippedCount++;
+      continue;
+    }
+
+    let base = archivePath.split("/").pop() || "sound.bin";
+    if (usedNames.has(base.toLowerCase())) {
+      const dot = base.lastIndexOf(".");
+      const stem = dot >= 0 ? base.slice(0, dot) : base;
+      const dExt = dot >= 0 ? base.slice(dot) : "";
+      let idx = 2;
+      while (usedNames.has(`${stem}_${idx}${dExt}`.toLowerCase())) idx++;
+      base = `${stem}_${idx}${dExt}`;
+    }
+    usedNames.add(base.toLowerCase());
+
+    targets.push({ archivePath, name: base, kind, method, compSize, uncompSize, localOff });
+  }
+
+  const entries = [];
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    if (onProgress) onProgress(targets.length ? i / targets.length : 0);
+    const lfh = new Uint8Array(await fileOrBlob.slice(t.localOff, t.localOff + 30).arrayBuffer());
+    if (lfh.length < 30 || lfh[0] !== 0x50 || lfh[1] !== 0x4b || lfh[2] !== 0x03 || lfh[3] !== 0x04) {
+      skippedCount++;
+      continue;
+    }
+    const lNameLen = lfh[26] | (lfh[27] << 8);
+    const lExtraLen = lfh[28] | (lfh[29] << 8);
+    const dataOff = t.localOff + 30 + lNameLen + lExtraLen;
+    const rawSlice = fileOrBlob.slice(dataOff, dataOff + t.compSize);
+
+    let blob;
+    if (t.method === 0) {
+      blob = rawSlice;
+    } else {
+      const compBytes = new Uint8Array(await rawSlice.arrayBuffer());
+      const outBytes = inflateRawBytes(compBytes, t.uncompSize);
+      blob = new Blob([outBytes]);
+    }
+    entries.push({
+      name: t.name,
+      kind: t.kind,
+      size: blob.size,
+      file: blob,
+      archivePath: t.archivePath,
+    });
+    if (i % 4 === 3) await new Promise((r) => setTimeout(r, 0));
+  }
+  if (onProgress) onProgress(1);
+  return {
+    ok: true,
+    backupName: fileOrBlob.name || "NordBackup.ns4b",
+    entries,
+    programCount,
+    skippedCount,
+  };
+}

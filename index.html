@@ -482,7 +482,7 @@
             <div class="col grow">
               <ul class="type-list" id="pianoList">
                 <li class="empty">
-                  Solte .sf2, .sf3, .sfz, .npno, .nsmp*, .wav, .aiff, .flac, .ogg ou .mp3 aqui
+                  Solte .sf2, .sf3, .sfz, .npno, .nsmp*, .ns4b, .wav, .aiff, .flac, .ogg ou .mp3 aqui
                 </li>
               </ul>
               <select id="pianoPresetSel" class="preset-sel" aria-label="Bank and Preset" hidden=""></select>
@@ -496,12 +496,12 @@
                   Remove
                 </button>
               </div>
-              <input type="file" id="fileInput" accept=".sf2,.sf3,.sfz,.npno,.nsmp,.nsmp3,.nsmp4,.wav,.aif,.aiff,.flac,.ogg,.mp3,.svz,audio/*" multiple="" hidden="" />
+              <input type="file" id="fileInput" accept=".sf2,.sf3,.sfz,.npno,.nsmp,.nsmp3,.nsmp4,.ns4b,.ns3fb,.ns3b,.ns2b,.ne6b,.ne5b,.nl4b,.wav,.aif,.aiff,.flac,.ogg,.mp3,.svz,audio/*" multiple="" hidden="" />
             </div>
             <div class="col">
               <div class="inset">
                 <h3>
-                  Dynamics
+                  <button type="button" id="pianoDynamicsCycleBtn" class="model-cycle-btn" aria-label="Alterar dinâmica do piano" title="Clique para alternar a dinâmica do piano">Dynamics</button>
                 </h3>
                 <div class="selector " id="curveSel">
                   <button type="button" data-curve="0.6">
@@ -520,7 +520,7 @@
               </div>
               <div class="inset">
                 <h3>
-                  Timbre
+                  <button type="button" id="pianoTimbreCycleBtn" class="model-cycle-btn" aria-label="Alterar timbre do piano" title="Clique para alternar o timbre do piano">Timbre</button>
                 </h3>
                 <div class="selector " id="timbreSel">
                   <button type="button" data-timbre="0" class="on">
@@ -904,7 +904,7 @@
                   Remove
                 </button>
               </div>
-              <input type="file" id="synthFileInput" accept=".sf2,.sf3,.sfz,.npno,.nsmp,.nsmp3,.nsmp4,.wav,.aif,.aiff,.flac,.ogg,.mp3,.svz,audio/*" hidden />
+              <input type="file" id="synthFileInput" accept=".sf2,.sf3,.sfz,.npno,.nsmp,.nsmp3,.nsmp4,.ns4b,.ns3fb,.ns3b,.ns2b,.ne6b,.ne5b,.nl4b,.wav,.aif,.aiff,.flac,.ogg,.mp3,.svz,audio/*" hidden />
             </footer>
           </div>
 
@@ -956,7 +956,7 @@
               </div>
               <div class="col grow">
                 <ul class="type-list" id="stringsList">
-                  <li class="empty">Solte .sf2, .npno, .nsmp3, .nsmp4 ou .wav aqui</li>
+                  <li class="empty">Solte .sf2, .npno, .nsmp*, .ns4b ou .wav aqui</li>
                 </ul>
                 <div class="load-btn-group">
                   <button type="button" class="btn load-btn" id="stringsLoadBtn">
@@ -968,7 +968,7 @@
                     Remove
                   </button>
                 </div>
-                <input type="file" id="stringsFileInput" accept=".sf2,.sf3,.sfz,.npno,.nsmp,.nsmp3,.nsmp4,.wav,.aif,.aiff,.flac,.ogg,.mp3,.svz,audio/*" multiple hidden />
+                <input type="file" id="stringsFileInput" accept=".sf2,.sf3,.sfz,.npno,.nsmp,.nsmp3,.nsmp4,.ns4b,.ns3fb,.ns3b,.ns2b,.ne6b,.ne5b,.nl4b,.wav,.aif,.aiff,.flac,.ogg,.mp3,.svz,audio/*" multiple hidden />
               </div>
             </div>
             <aside class="amp-col">
@@ -1815,7 +1815,7 @@
     </dialog>
     <div class="drop" id="drop">
       <p>
-        Solte arquivos .sf2, .npno, .nsmp3, .nsmp4, .wav ou .svz
+        Solte arquivos .sf2, .npno, .nsmp3, .nsmp4, .ns4b, .wav ou .svz
       </p>
     </div>
     <div class="load-banner" id="loadBanner" role="status" aria-live="assertive" hidden="">

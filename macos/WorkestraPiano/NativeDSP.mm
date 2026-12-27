@@ -21,6 +21,7 @@
 #include "../../Source/NativeBankLoader.h"
 #include "../../Source/MasterFxChain.h"
 #include "../../Source/EmbeddedWebUI.h"
+#include "../../Source/NordBackupExtractor.h"
 
 namespace {
 
@@ -450,7 +451,7 @@ struct SynthLayerEngine {
         }
         if (!anyVoice) return;
 
-        const float masterScale = sectionGain * params.layerGain * 0.24f;
+        const float masterScale = sectionGain * params.layerGain * 0.36f;
         const float atkRate = 1.0f / std::max(1.0f, paramTimeSec(params.attack) * static_cast<float>(sampleRate));
         const float decCoeff = std::exp(-3.0f / std::max(1.0f, paramTimeSec(params.decay) * static_cast<float>(sampleRate)));
         const float relSamples = std::max(4.0f, paramTimeSec(params.release) * static_cast<float>(sampleRate));
@@ -816,7 +817,7 @@ struct OrganEngine {
                 if (!v.active) continue;
 
                 const OrganModel m = models[v.manual];
-                const float mGain = manualGains[v.manual] * 0.14f;
+                const float mGain = manualGains[v.manual] * 0.22f;
                 const double percInc = v.percFreq * invSR;
                 double barIncs[9];
                 for (int i = 0; i < 9; ++i) {
@@ -909,7 +910,7 @@ struct OrganEngine {
                 }
                 vibWrite = (vibWrite + 1) & 1023;
 
-                const float preamped = fastTanh((drySample - 0.025f * drySample * drySample) * driveGain) * driveNorm * 0.92f;
+                const float preamped = fastTanh((drySample - 0.025f * drySample * drySample) * driveGain) * driveNorm;
 
                 float outSampleL = preamped;
                 float outSampleR = preamped;
@@ -1211,7 +1212,7 @@ struct ContinuousPadEngine {
 
                 // Smooth S-curve envelope
                 const float e = sl.env * sl.env * (3.0f - 2.0f * sl.env);
-                const float gain = e * 0.20f;
+                const float gain = e * 0.28f;
                 outL[s] += fltL * gain;
                 outR[s] += fltR * gain;
             }
@@ -1395,12 +1396,76 @@ struct DspBusRoute {
     bool muted = false;
 };
 
+enum class DspCmdType : uint8_t {
+    SectionLevel = 0,
+    LayerLevel,
+    PerfModeStudio,
+    SynthParam,
+    SynthNoteOn,
+    SynthNoteOff,
+    SynthSustain,
+    SynthBend,
+    SynthMod,
+    SynthAllOff,
+    OrganBar,
+    OrganModel,
+    OrganPerc,
+    OrganVib,
+    OrganDrive,
+    OrganRotary,
+    OrganNoteOn,
+    OrganNoteOff,
+    OrganAllOff,
+    TriggerChime,
+    ContPadState,
+    Sf2SelectPreset,
+    Sf2NoteOn,
+    Sf2NoteOff,
+    Sf2Sustain,
+    Sf2Bend,
+    Sf2Mod,
+    Sf2AllOff,
+    FxParam
+};
+
+struct DspCmd {
+    DspCmdType type = DspCmdType::TriggerChime;
+    int i0 = 0;
+    int i1 = 0;
+    int i2 = 0;
+    float f0 = 0.0f;
+    bool b0 = false;
+    bool b1 = false;
+    bool b2 = false;
+    char s0[24]{};
+    char s1[16]{};
+    char s2[16]{};
+};
+
+static inline void copyFixedStr(char *dst, size_t dstCap, NSString * _Nullable src) {
+    if (!dst || dstCap == 0) return;
+    dst[0] = '\0';
+    if (!src) return;
+    const char *utf8 = [src UTF8String];
+    if (!utf8) return;
+    std::strncpy(dst, utf8, dstCap - 1);
+    dst[dstCap - 1] = '\0';
+}
+
 @implementation WorkestraNativeDSP {
     os_unfair_lock _lock;
+    os_unfair_lock _cmdProducerLock;
+    static constexpr uint32_t kCmdCapacity = 2048u;
+    std::array<DspCmd, kCmdCapacity> _cmdRing;
+    std::atomic<uint32_t> _cmdWrite;
+    std::atomic<uint32_t> _cmdRead;
+    std::array<std::atomic<bool>, nord::kNumSf2Sections> _slotLoadedFlags;
     double _sampleRate;
     bool _studioMode;
     float _synthSectionLevel;
     float _organSectionLevel;
+    float _targetSynthSectionLevel;
+    float _targetOrganSectionLevel;
     SynthLayerEngine _synthA;
     SynthLayerEngine _synthB;
     OrganEngine _organ;
@@ -1434,12 +1499,20 @@ struct DspBusRoute {
     std::array<NativeBankSlot, nord::kNumSf2Sections> _bankSlots;
     float _pianoSectionLevel;
     float _stringsSectionLevel;
+    float _targetPianoSectionLevel;
+    float _targetStringsSectionLevel;
     float _pianoLayerLevelA;
     float _pianoLayerLevelB;
     float _synthLayerLevelA;
     float _synthLayerLevelB;
     float _stringsLayerLevelA;
     float _stringsLayerLevelB;
+    float _targetPianoLayerLevelA;
+    float _targetPianoLayerLevelB;
+    float _targetSynthLayerLevelA;
+    float _targetSynthLayerLevelB;
+    float _targetStringsLayerLevelA;
+    float _targetStringsLayerLevelB;
     DspBusRoute _routePianoA;
     DspBusRoute _routePianoB;
     DspBusRoute _routeStrings;
@@ -1470,10 +1543,16 @@ struct DspBusRoute {
     self = [super init];
     if (self) {
         _lock = OS_UNFAIR_LOCK_INIT;
+        _cmdProducerLock = OS_UNFAIR_LOCK_INIT;
+        _cmdWrite.store(0u, std::memory_order_relaxed);
+        _cmdRead.store(0u, std::memory_order_relaxed);
+        for (auto &f : _slotLoadedFlags) f.store(false, std::memory_order_relaxed);
         _sampleRate = sampleRate > 0 ? sampleRate : 44100.0;
         _studioMode = false;
-        _synthSectionLevel = 0.896f;
-        _organSectionLevel = 0.896f;
+        _synthSectionLevel = 1.056f;
+        _organSectionLevel = 1.056f;
+        _targetSynthSectionLevel = 1.056f;
+        _targetOrganSectionLevel = 1.056f;
         _outputChannelMask = 0xFFFFFFFFu;
         constexpr size_t kMaxScratch = 4096;
         _bufSynthAL.assign(kMaxScratch, 0.0f);
@@ -1509,14 +1588,22 @@ struct DspBusRoute {
         _synthA.params = {SynthOscType::Sawtooth, 0.3f, 0.55f, 0.2f, 0.4f, 0.05f, 0.4f, 0.7f, 0.3f, 0.0f, 0.0f, 1.0f};
         _synthB.params = {SynthOscType::Supersaw, 0.4f, 0.45f, 0.1f, 0.2f, 0.3f, 0.5f, 0.8f, 0.5f, 0.0f, 0.0f, 1.0f};
 
-        _pianoSectionLevel = 0.896f;
-        _stringsSectionLevel = 0.896f;
+        _pianoSectionLevel = 1.056f;
+        _stringsSectionLevel = 1.056f;
+        _targetPianoSectionLevel = 1.056f;
+        _targetStringsSectionLevel = 1.056f;
         _pianoLayerLevelA = 1.0f;
         _pianoLayerLevelB = 1.0f;
         _synthLayerLevelA = 1.0f;
         _synthLayerLevelB = 1.0f;
         _stringsLayerLevelA = 1.0f;
         _stringsLayerLevelB = 1.0f;
+        _targetPianoLayerLevelA = 1.0f;
+        _targetPianoLayerLevelB = 1.0f;
+        _targetSynthLayerLevelA = 1.0f;
+        _targetSynthLayerLevelB = 1.0f;
+        _targetStringsLayerLevelA = 1.0f;
+        _targetStringsLayerLevelB = 1.0f;
         _bufSf2OrganL.assign(kMaxScratch, 0.0f);
         _bufSf2OrganR.assign(kMaxScratch, 0.0f);
         _bufSf2PianoAL.assign(kMaxScratch, 0.0f);
@@ -1545,6 +1632,256 @@ struct DspBusRoute {
     return self;
 }
 
+- (void)pushCmd:(const DspCmd&)cmd {
+    os_unfair_lock_lock(&_cmdProducerLock);
+    const uint32_t w = _cmdWrite.load(std::memory_order_relaxed);
+    const uint32_t r = _cmdRead.load(std::memory_order_acquire);
+    if (static_cast<uint32_t>(w - r) < kCmdCapacity) {
+        _cmdRing[w & (kCmdCapacity - 1u)] = cmd;
+        _cmdWrite.store(w + 1u, std::memory_order_release);
+    }
+    os_unfair_lock_unlock(&_cmdProducerLock);
+}
+
+- (void)drainCmdQueueLocked {
+    uint32_t r = _cmdRead.load(std::memory_order_relaxed);
+    const uint32_t w = _cmdWrite.load(std::memory_order_acquire);
+    while (r != w) {
+        const DspCmd &cmd = _cmdRing[r & (kCmdCapacity - 1u)];
+        switch (cmd.type) {
+            case DspCmdType::SectionLevel:
+                if (cmd.i0 == 0) _targetSynthSectionLevel = cmd.f0;
+                else if (cmd.i0 == 1) _targetOrganSectionLevel = cmd.f0;
+                else if (cmd.i0 == 2) _targetPianoSectionLevel = cmd.f0;
+                else if (cmd.i0 == 3) _targetStringsSectionLevel = cmd.f0;
+                break;
+
+            case DspCmdType::LayerLevel:
+                if (cmd.i0 == 0) {
+                    if (cmd.i1 == 0) { _synthA.params.layerGain = cmd.f0; _targetSynthLayerLevelA = cmd.f0; }
+                    else { _synthB.params.layerGain = cmd.f0; _targetSynthLayerLevelB = cmd.f0; }
+                } else if (cmd.i0 == 1) {
+                    _organ.manualGains[cmd.i1 != 0 ? 1 : 0] = cmd.f0;
+                } else if (cmd.i0 == 2) {
+                    if (cmd.i1 == 0) _targetPianoLayerLevelA = cmd.f0;
+                    else _targetPianoLayerLevelB = cmd.f0;
+                } else if (cmd.i0 == 3) {
+                    if (cmd.i1 == 0) _targetStringsLayerLevelA = cmd.f0;
+                    else _targetStringsLayerLevelB = cmd.f0;
+                }
+                break;
+
+            case DspCmdType::PerfModeStudio:
+                _studioMode = cmd.b0;
+                _organ.recomputeAllGains(_studioMode);
+                _sf2Pool.setMaxActiveVoices(_studioMode ? 128 : 80);
+                break;
+
+            case DspCmdType::SynthParam: {
+                SynthLayerEngine &eng = (cmd.i0 == 1) ? _synthB : _synthA;
+                if (std::strcmp(cmd.s0, "osc") == 0 && cmd.s1[0] != '\0') {
+                    if (std::strcmp(cmd.s1, "square") == 0) eng.params.osc = SynthOscType::Square;
+                    else if (std::strcmp(cmd.s1, "triangle") == 0) eng.params.osc = SynthOscType::Triangle;
+                    else if (std::strcmp(cmd.s1, "super") == 0) eng.params.osc = SynthOscType::Supersaw;
+                    else if (std::strcmp(cmd.s1, "sample") == 0) eng.params.osc = SynthOscType::Sample;
+                    else eng.params.osc = SynthOscType::Sawtooth;
+                } else if (std::strcmp(cmd.s0, "detune") == 0) eng.params.detune = cmd.f0;
+                else if (std::strcmp(cmd.s0, "cutoff") == 0) eng.params.cutoff = cmd.f0;
+                else if (std::strcmp(cmd.s0, "reso") == 0) eng.params.reso = cmd.f0;
+                else if (std::strcmp(cmd.s0, "fenv") == 0) eng.params.fenv = cmd.f0;
+                else if (std::strcmp(cmd.s0, "attack") == 0) eng.params.attack = cmd.f0;
+                else if (std::strcmp(cmd.s0, "decay") == 0) eng.params.decay = cmd.f0;
+                else if (std::strcmp(cmd.s0, "sustain") == 0) eng.params.sustain = cmd.f0;
+                else if (std::strcmp(cmd.s0, "release") == 0) eng.params.release = cmd.f0;
+                break;
+            }
+
+            case DspCmdType::SynthNoteOn: {
+                SynthLayerEngine &eng = (cmd.i0 == 1) ? _synthB : _synthA;
+                eng.noteOn(cmd.i1, cmd.i2, _studioMode);
+                break;
+            }
+
+            case DspCmdType::SynthNoteOff: {
+                SynthLayerEngine &eng = (cmd.i0 == 1) ? _synthB : _synthA;
+                eng.noteOff(cmd.i1);
+                break;
+            }
+
+            case DspCmdType::SynthSustain: {
+                SynthLayerEngine &eng = (cmd.i0 == 1) ? _synthB : _synthA;
+                eng.setSustain(cmd.b0);
+                break;
+            }
+
+            case DspCmdType::SynthBend: {
+                SynthLayerEngine &eng = (cmd.i0 == 1) ? _synthB : _synthA;
+                eng.params.bendSemis = cmd.f0;
+                break;
+            }
+
+            case DspCmdType::SynthMod: {
+                SynthLayerEngine &eng = (cmd.i0 == 1) ? _synthB : _synthA;
+                eng.params.modWheel = cmd.f0;
+                break;
+            }
+
+            case DspCmdType::SynthAllOff:
+                if (cmd.i0 < 0) {
+                    _synthA.allOff();
+                    _synthB.allOff();
+                } else if (cmd.i0 == 1) {
+                    _synthB.allOff();
+                } else {
+                    _synthA.allOff();
+                }
+                break;
+
+            case DspCmdType::OrganBar:
+                if (cmd.i1 >= 0 && cmd.i1 < 9) {
+                    const int m = (cmd.i0 != 0) ? 1 : 0;
+                    _organ.bars[m][cmd.i1] = std::max(0, std::min(8, cmd.i2));
+                    _organ.recomputeAllGains(_studioMode);
+                }
+                break;
+
+            case DspCmdType::OrganModel: {
+                const int m = (cmd.i0 != 0) ? 1 : 0;
+                OrganModel next = OrganModel::B3;
+                if (std::strcmp(cmd.s0, "vox") == 0) next = OrganModel::Vox;
+                else if (std::strcmp(cmd.s0, "farf") == 0) next = OrganModel::Farf;
+                else if (std::strcmp(cmd.s0, "pipe1") == 0) next = OrganModel::Pipe1;
+                else if (std::strcmp(cmd.s0, "pipe2") == 0) next = OrganModel::Pipe2;
+                else if (std::strcmp(cmd.s0, "bass") == 0) next = OrganModel::Bass;
+                _organ.models[m] = next;
+                _organ.recomputeAllGains(_studioMode);
+                break;
+            }
+
+            case DspCmdType::OrganPerc:
+                _organ.percOn = cmd.b0;
+                _organ.percThird = cmd.b1;
+                _organ.percFast = cmd.b2;
+                _organ.recomputeAllGains(_studioMode);
+                break;
+
+            case DspCmdType::OrganVib:
+                _organ.vibMode = cmd.i0;
+                break;
+
+            case DspCmdType::OrganDrive:
+                _organ.drive = cmd.f0;
+                break;
+
+            case DspCmdType::OrganRotary:
+                _organ.rotaryMode = cmd.i0;
+                break;
+
+            case DspCmdType::OrganNoteOn:
+                _organ.noteOn(cmd.i0, cmd.i1, _studioMode);
+                break;
+
+            case DspCmdType::OrganNoteOff:
+                _organ.noteOff(cmd.i0, cmd.i1);
+                break;
+
+            case DspCmdType::OrganAllOff:
+                _organ.allOff();
+                break;
+
+            case DspCmdType::TriggerChime:
+                _chime.trigger();
+                break;
+
+            case DspCmdType::ContPadState:
+                _contPad.setState(cmd.b0, cmd.i0, cmd.i1);
+                break;
+
+            case DspCmdType::Sf2SelectPreset:
+                if (cmd.i0 >= 0 && cmd.i0 < static_cast<int>(nord::kNumSf2Sections)) {
+                    _bankSlots[cmd.i0].bankNum = cmd.i1;
+                    _bankSlots[cmd.i0].presetNum = cmd.i2;
+                }
+                break;
+
+            case DspCmdType::Sf2NoteOn:
+                if (cmd.i0 >= 0 && cmd.i0 < static_cast<int>(nord::kNumSf2Sections)) {
+                    const auto &st = _bankSlots[cmd.i0];
+                    if (st.bank && !st.bank->empty()) {
+                        _sf2Pool.triggerNote(static_cast<nord::Sf2SectionKind>(cmd.i0),
+                                             st.bank, st.bankNum, st.presetNum, cmd.i1, cmd.f0);
+                    }
+                }
+                break;
+
+            case DspCmdType::Sf2NoteOff:
+                if (cmd.i0 >= 0 && cmd.i0 < static_cast<int>(nord::kNumSf2Sections)) {
+                    _sf2Pool.releaseNote(static_cast<nord::Sf2SectionKind>(cmd.i0), cmd.i1, _bankSlots[cmd.i0].sustainDown);
+                }
+                break;
+
+            case DspCmdType::Sf2Sustain:
+                if (cmd.i0 >= 0 && cmd.i0 < static_cast<int>(nord::kNumSf2Sections)) {
+                    _bankSlots[cmd.i0].sustainDown = cmd.b0;
+                    if (!cmd.b0) {
+                        _sf2Pool.releaseSustained(static_cast<nord::Sf2SectionKind>(cmd.i0));
+                    }
+                }
+                break;
+
+            case DspCmdType::Sf2Bend:
+                if (cmd.i0 >= 0 && cmd.i0 < static_cast<int>(nord::kNumSf2Sections)) {
+                    _bankSlots[cmd.i0].bendSemis = cmd.f0;
+                }
+                break;
+
+            case DspCmdType::Sf2Mod:
+                if (cmd.i0 >= 0 && cmd.i0 < static_cast<int>(nord::kNumSf2Sections)) {
+                    _bankSlots[cmd.i0].modWheel = cmd.f0;
+                }
+                break;
+
+            case DspCmdType::Sf2AllOff:
+                if (cmd.i0 >= 0 && cmd.i0 < static_cast<int>(nord::kNumSf2Sections)) {
+                    _bankSlots[cmd.i0].sustainDown = false;
+                    _sf2Pool.releaseSection(static_cast<nord::Sf2SectionKind>(cmd.i0));
+                }
+                break;
+
+            case DspCmdType::FxParam: {
+                const std::string p(cmd.s0);
+                const std::string s(cmd.s1);
+                const std::string sec(cmd.s2);
+                const float v = cmd.f0;
+                if (p == "bass") _fx.setBass(v);
+                else if (p == "mid") _fx.setMid(v);
+                else if (p == "treble") _fx.setTreble(v);
+                else if (p == "comp") _fx.setComp(v);
+                else if (p == "chorus") _fx.setChorus(v);
+                else if (p == "delay") _fx.setDelay(v);
+                else if (p == "delayTime") _fx.setDelayTime(v);
+                else if (p == "delayFeedback") _fx.setDelayFeedback(v);
+                else if (p == "delayMode") _fx.setDelayMode(s);
+                else if (p == "reverb") _fx.setReverb(v);
+                else if (p == "reverbSize") _fx.setReverbSize(v);
+                else if (p == "reverbTone") _fx.setReverbTone(v);
+                else if (p == "reverbType") _fx.setReverbType(s);
+                else if (p == "mod1Type") _fx.setMod1Type(s);
+                else if (p == "mod1Rate") _fx.setMod1Rate(v);
+                else if (p == "mod1Amount") _fx.setMod1Amount(v);
+                else if (p == "modSend") _fx.setModSend(nord::MasterFxChain::sectionFromName(sec), v);
+                else if (p == "ampType") _fx.setAmpType(nord::MasterFxChain::sectionFromName(sec), s);
+                else if (p == "ampDrive") _fx.setAmpDrive(nord::MasterFxChain::sectionFromName(sec), v);
+                else if (p == "stringsCutoff") _fx.setStringsCutoff(cmd.i0, v);
+                else if (p == "timbre") _fx.setPianoTimbre(cmd.i1);
+                break;
+            }
+        }
+        ++r;
+    }
+    _cmdRead.store(r, std::memory_order_release);
+}
+
 - (void)setSampleRate:(double)sampleRate {
     os_unfair_lock_lock(&_lock);
     _sampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
@@ -1554,189 +1891,179 @@ struct DspBusRoute {
 }
 
 - (void)setPerfModeStudio:(BOOL)studio {
-    os_unfair_lock_lock(&_lock);
-    _studioMode = (studio == YES);
-    _organ.recomputeAllGains(_studioMode);
-    _sf2Pool.setMaxActiveVoices(_studioMode ? 128 : 80);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::PerfModeStudio;
+    cmd.b0 = (studio == YES);
+    [self pushCmd:cmd];
 }
 
 - (void)setSectionLevel:(NSString *)section value:(float)value {
-    const float g = value * value * 1.4f;
-    os_unfair_lock_lock(&_lock);
-    if ([section isEqualToString:@"synth"]) _synthSectionLevel = g;
-    else if ([section isEqualToString:@"organ"]) _organSectionLevel = g;
-    else if ([section isEqualToString:@"piano"]) _pianoSectionLevel = g;
-    else if ([section isEqualToString:@"strings"]) _stringsSectionLevel = g;
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::SectionLevel;
+    cmd.f0 = value * value * 1.65f;
+    if ([section isEqualToString:@"synth"]) cmd.i0 = 0;
+    else if ([section isEqualToString:@"organ"]) cmd.i0 = 1;
+    else if ([section isEqualToString:@"piano"]) cmd.i0 = 2;
+    else if ([section isEqualToString:@"strings"]) cmd.i0 = 3;
+    else return;
+    [self pushCmd:cmd];
 }
 
 - (void)setLayerLevel:(NSString *)section layer:(NSString *)layer value:(float)value {
     const float clamped = clampf(value, 0.0f, 1.0f);
-    const float g = (clamped / 0.8f) * (clamped / 0.8f);
-    const int idx = [layer isEqualToString:@"B"] ? 1 : 0;
-    os_unfair_lock_lock(&_lock);
-    if ([section isEqualToString:@"synth"]) {
-        if (idx == 0) { _synthA.params.layerGain = g; _synthLayerLevelA = g; }
-        else { _synthB.params.layerGain = g; _synthLayerLevelB = g; }
-    } else if ([section isEqualToString:@"organ"]) {
-        _organ.manualGains[idx] = g;
-    } else if ([section isEqualToString:@"piano"]) {
-        if (idx == 0) _pianoLayerLevelA = g;
-        else _pianoLayerLevelB = g;
-    } else if ([section isEqualToString:@"strings"]) {
-        if (idx == 0) _stringsLayerLevelA = g;
-        else _stringsLayerLevelB = g;
-    }
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::LayerLevel;
+    cmd.f0 = (clamped / 0.8f) * (clamped / 0.8f);
+    cmd.i1 = [layer isEqualToString:@"B"] ? 1 : 0;
+    if ([section isEqualToString:@"synth"]) cmd.i0 = 0;
+    else if ([section isEqualToString:@"organ"]) cmd.i0 = 1;
+    else if ([section isEqualToString:@"piano"]) cmd.i0 = 2;
+    else if ([section isEqualToString:@"strings"]) cmd.i0 = 3;
+    else return;
+    [self pushCmd:cmd];
 }
 
 - (void)setSynthLayer:(int)layer param:(NSString *)param numberValue:(double)value stringValue:(nullable NSString *)strValue {
-    os_unfair_lock_lock(&_lock);
-    SynthLayerEngine &eng = (layer == 1) ? _synthB : _synthA;
-    if ([param isEqualToString:@"osc"] && strValue != nil) {
-        if ([strValue isEqualToString:@"square"]) eng.params.osc = SynthOscType::Square;
-        else if ([strValue isEqualToString:@"triangle"]) eng.params.osc = SynthOscType::Triangle;
-        else if ([strValue isEqualToString:@"super"]) eng.params.osc = SynthOscType::Supersaw;
-        else if ([strValue isEqualToString:@"sample"]) eng.params.osc = SynthOscType::Sample;
-        else eng.params.osc = SynthOscType::Sawtooth;
-    } else if ([param isEqualToString:@"detune"]) eng.params.detune = static_cast<float>(value);
-    else if ([param isEqualToString:@"cutoff"]) eng.params.cutoff = static_cast<float>(value);
-    else if ([param isEqualToString:@"reso"]) eng.params.reso = static_cast<float>(value);
-    else if ([param isEqualToString:@"fenv"]) eng.params.fenv = static_cast<float>(value);
-    else if ([param isEqualToString:@"attack"]) eng.params.attack = static_cast<float>(value);
-    else if ([param isEqualToString:@"decay"]) eng.params.decay = static_cast<float>(value);
-    else if ([param isEqualToString:@"sustain"]) eng.params.sustain = static_cast<float>(value);
-    else if ([param isEqualToString:@"release"]) eng.params.release = static_cast<float>(value);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::SynthParam;
+    cmd.i0 = (layer == 1) ? 1 : 0;
+    cmd.f0 = static_cast<float>(value);
+    copyFixedStr(cmd.s0, sizeof(cmd.s0), param);
+    copyFixedStr(cmd.s1, sizeof(cmd.s1), strValue);
+    [self pushCmd:cmd];
 }
 
 - (void)synthNoteOn:(int)layer note:(int)note velocity:(int)vel {
-    os_unfair_lock_lock(&_lock);
-    SynthLayerEngine &eng = (layer == 1) ? _synthB : _synthA;
-    eng.noteOn(note, vel, _studioMode);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::SynthNoteOn;
+    cmd.i0 = (layer == 1) ? 1 : 0;
+    cmd.i1 = note;
+    cmd.i2 = vel;
+    [self pushCmd:cmd];
 }
 
 - (void)synthNoteOff:(int)layer note:(int)note {
-    os_unfair_lock_lock(&_lock);
-    SynthLayerEngine &eng = (layer == 1) ? _synthB : _synthA;
-    eng.noteOff(note);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::SynthNoteOff;
+    cmd.i0 = (layer == 1) ? 1 : 0;
+    cmd.i1 = note;
+    [self pushCmd:cmd];
 }
 
 - (void)synthSustain:(int)layer down:(BOOL)down {
-    os_unfair_lock_lock(&_lock);
-    SynthLayerEngine &eng = (layer == 1) ? _synthB : _synthA;
-    eng.setSustain(down == YES);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::SynthSustain;
+    cmd.i0 = (layer == 1) ? 1 : 0;
+    cmd.b0 = (down == YES);
+    [self pushCmd:cmd];
 }
 
 - (void)synthBend:(int)layer semitones:(double)semis {
-    os_unfair_lock_lock(&_lock);
-    SynthLayerEngine &eng = (layer == 1) ? _synthB : _synthA;
-    eng.params.bendSemis = static_cast<float>(semis);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::SynthBend;
+    cmd.i0 = (layer == 1) ? 1 : 0;
+    cmd.f0 = static_cast<float>(semis);
+    [self pushCmd:cmd];
 }
 
 - (void)synthMod:(int)layer value:(double)value {
-    os_unfair_lock_lock(&_lock);
-    SynthLayerEngine &eng = (layer == 1) ? _synthB : _synthA;
-    eng.params.modWheel = static_cast<float>(value);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::SynthMod;
+    cmd.i0 = (layer == 1) ? 1 : 0;
+    cmd.f0 = static_cast<float>(value);
+    [self pushCmd:cmd];
 }
 
 - (void)synthAllOff:(int)layer {
-    os_unfair_lock_lock(&_lock);
-    if (layer < 0) {
-        _synthA.allOff();
-        _synthB.allOff();
-    } else if (layer == 1) {
-        _synthB.allOff();
-    } else {
-        _synthA.allOff();
-    }
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::SynthAllOff;
+    cmd.i0 = layer;
+    [self pushCmd:cmd];
 }
 
 - (void)setOrganBar:(int)manual index:(int)index level:(int)level {
     if (index < 0 || index >= 9) return;
-    const int m = (manual != 0) ? 1 : 0;
-    os_unfair_lock_lock(&_lock);
-    _organ.bars[m][index] = std::max(0, std::min(8, level));
-    _organ.recomputeAllGains(_studioMode);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::OrganBar;
+    cmd.i0 = (manual != 0) ? 1 : 0;
+    cmd.i1 = index;
+    cmd.i2 = level;
+    [self pushCmd:cmd];
 }
 
 - (void)setOrganModel:(int)manual model:(NSString *)model {
-    const int m = (manual != 0) ? 1 : 0;
-    OrganModel next = OrganModel::B3;
-    if ([model isEqualToString:@"vox"]) next = OrganModel::Vox;
-    else if ([model isEqualToString:@"farf"]) next = OrganModel::Farf;
-    else if ([model isEqualToString:@"pipe1"]) next = OrganModel::Pipe1;
-    else if ([model isEqualToString:@"pipe2"]) next = OrganModel::Pipe2;
-    else if ([model isEqualToString:@"bass"]) next = OrganModel::Bass;
-    os_unfair_lock_lock(&_lock);
-    _organ.models[m] = next;
-    _organ.recomputeAllGains(_studioMode);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::OrganModel;
+    cmd.i0 = (manual != 0) ? 1 : 0;
+    copyFixedStr(cmd.s0, sizeof(cmd.s0), model);
+    [self pushCmd:cmd];
 }
 
 - (void)setOrganPercOn:(BOOL)on third:(BOOL)third fast:(BOOL)fast {
-    os_unfair_lock_lock(&_lock);
-    _organ.percOn = (on == YES);
-    _organ.percThird = (third == YES);
-    _organ.percFast = (fast == YES);
-    _organ.recomputeAllGains(_studioMode);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::OrganPerc;
+    cmd.b0 = (on == YES);
+    cmd.b1 = (third == YES);
+    cmd.b2 = (fast == YES);
+    [self pushCmd:cmd];
 }
 
 - (void)setOrganVibMode:(int)mode {
-    os_unfair_lock_lock(&_lock);
-    _organ.vibMode = mode;
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::OrganVib;
+    cmd.i0 = mode;
+    [self pushCmd:cmd];
 }
 
 - (void)setOrganDrive:(double)value {
-    os_unfair_lock_lock(&_lock);
-    _organ.drive = static_cast<float>(value);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::OrganDrive;
+    cmd.f0 = static_cast<float>(value);
+    [self pushCmd:cmd];
 }
 
 - (void)setOrganRotaryMode:(int)mode {
-    os_unfair_lock_lock(&_lock);
-    _organ.rotaryMode = mode;
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::OrganRotary;
+    cmd.i0 = mode;
+    [self pushCmd:cmd];
 }
 
 - (void)organNoteOn:(int)manual note:(int)note {
-    os_unfair_lock_lock(&_lock);
-    _organ.noteOn(manual, note, _studioMode);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::OrganNoteOn;
+    cmd.i0 = manual;
+    cmd.i1 = note;
+    [self pushCmd:cmd];
 }
 
 - (void)organNoteOff:(int)manual note:(int)note {
-    os_unfair_lock_lock(&_lock);
-    _organ.noteOff(manual, note);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::OrganNoteOff;
+    cmd.i0 = manual;
+    cmd.i1 = note;
+    [self pushCmd:cmd];
 }
 
 - (void)organAllOff {
-    os_unfair_lock_lock(&_lock);
-    _organ.allOff();
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::OrganAllOff;
+    [self pushCmd:cmd];
 }
 
 - (void)triggerTestChime {
-    os_unfair_lock_lock(&_lock);
-    _chime.trigger();
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::TriggerChime;
+    [self pushCmd:cmd];
 }
 
 - (void)setContinuousPadPlaying:(BOOL)playing key:(int)key octave:(int)octave {
-    os_unfair_lock_lock(&_lock);
-    _contPad.setState(playing == YES, key, octave);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::ContPadState;
+    cmd.b0 = (playing == YES);
+    cmd.i0 = key;
+    cmd.i1 = octave;
+    [self pushCmd:cmd];
 }
 
 - (void)setContinuousPadAudioSamplesLeft:(const float *)left right:(const float *)right frameCount:(int)frames sampleRate:(double)sampleRate {
@@ -1773,10 +2100,12 @@ struct DspBusRoute {
     std::shared_ptr<const nord::Sf2Bank> oldBank;
     std::array<std::shared_ptr<const nord::Sf2Bank>, nord::Sf2VoicePool::kRetiredCapacity> freed{};
     os_unfair_lock_lock(&_lock);
+    [self drainCmdQueueLocked];
     oldBank = std::move(_bankSlots[idx].bank);
     _bankSlots[idx].bank = res.bank;
     _bankSlots[idx].bankNum = chosenBank;
     _bankSlots[idx].presetNum = chosenPreset;
+    _slotLoadedFlags[idx].store(res.bank != nullptr && !res.bank->empty(), std::memory_order_release);
     _sf2Pool.releaseSection(static_cast<nord::Sf2SectionKind>(idx));
     _sf2Pool.reclaimRetiredBanks(freed);
     if (outBank) *outBank = _bankSlots[idx].bankNum;
@@ -1822,11 +2151,13 @@ struct DspBusRoute {
     std::shared_ptr<const nord::Sf2Bank> oldBank;
     std::array<std::shared_ptr<const nord::Sf2Bank>, nord::Sf2VoicePool::kRetiredCapacity> freed{};
     os_unfair_lock_lock(&_lock);
+    [self drainCmdQueueLocked];
     _sf2Pool.releaseSection(static_cast<nord::Sf2SectionKind>(idx));
     oldBank = std::move(_bankSlots[idx].bank);
     _bankSlots[idx].bankNum = 0;
     _bankSlots[idx].presetNum = 0;
     _bankSlots[idx].sustainDown = false;
+    _slotLoadedFlags[idx].store(false, std::memory_order_release);
     _sf2Pool.reclaimRetiredBanks(freed);
     os_unfair_lock_unlock(&_lock);
     // oldBank & freed destroyed outside _lock
@@ -1834,18 +2165,17 @@ struct DspBusRoute {
 
 - (BOOL)hasNativeBankSlot:(NSString *)slot {
     const int idx = sectionIndexFromSlot(slot);
-    os_unfair_lock_lock(&_lock);
-    const bool has = (_bankSlots[idx].bank != nullptr && !_bankSlots[idx].bank->empty());
-    os_unfair_lock_unlock(&_lock);
-    return has ? YES : NO;
+    if (idx < 0 || idx >= static_cast<int>(nord::kNumSf2Sections)) return NO;
+    return _slotLoadedFlags[idx].load(std::memory_order_acquire) ? YES : NO;
 }
 
 - (void)selectNativeBankPresetForSlot:(NSString *)slot bank:(int)bank preset:(int)preset {
-    const int idx = sectionIndexFromSlot(slot);
-    os_unfair_lock_lock(&_lock);
-    _bankSlots[idx].bankNum = bank;
-    _bankSlots[idx].presetNum = preset;
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::Sf2SelectPreset;
+    cmd.i0 = sectionIndexFromSlot(slot);
+    cmd.i1 = bank;
+    cmd.i2 = preset;
+    [self pushCmd:cmd];
 }
 
 - (NSArray<NSDictionary<NSString *, id> *> *)nativeBankPresetsForSlot:(NSString *)slot {
@@ -1868,57 +2198,51 @@ struct DspBusRoute {
 }
 
 - (void)nativeBankNoteOnSlot:(NSString *)slot note:(int)note velocity:(int)vel {
-    const int idx = sectionIndexFromSlot(slot);
-    const float vNorm = clampf(static_cast<float>(vel) / 127.0f, 0.01f, 1.0f);
-    os_unfair_lock_lock(&_lock);
-    const auto& st = _bankSlots[idx];
-    if (st.bank && !st.bank->empty()) {
-        _sf2Pool.triggerNote(static_cast<nord::Sf2SectionKind>(idx),
-                             st.bank, st.bankNum, st.presetNum, note, vNorm);
-    }
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::Sf2NoteOn;
+    cmd.i0 = sectionIndexFromSlot(slot);
+    cmd.i1 = note;
+    cmd.f0 = clampf(static_cast<float>(vel) / 127.0f, 0.01f, 1.0f);
+    [self pushCmd:cmd];
 }
 
 - (void)nativeBankNoteOffSlot:(NSString *)slot note:(int)note {
-    const int idx = sectionIndexFromSlot(slot);
-    os_unfair_lock_lock(&_lock);
-    _sf2Pool.releaseNote(static_cast<nord::Sf2SectionKind>(idx), note, _bankSlots[idx].sustainDown);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::Sf2NoteOff;
+    cmd.i0 = sectionIndexFromSlot(slot);
+    cmd.i1 = note;
+    [self pushCmd:cmd];
 }
 
 - (void)nativeBankSustainSlot:(NSString *)slot down:(BOOL)down {
-    const int idx = sectionIndexFromSlot(slot);
-    os_unfair_lock_lock(&_lock);
-    _bankSlots[idx].sustainDown = (down == YES);
-    if (!down) {
-        _sf2Pool.releaseSustained(static_cast<nord::Sf2SectionKind>(idx));
-    }
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::Sf2Sustain;
+    cmd.i0 = sectionIndexFromSlot(slot);
+    cmd.b0 = (down == YES);
+    [self pushCmd:cmd];
 }
 
 - (void)nativeBankBendSlot:(NSString *)slot semitones:(double)semis {
-    const int idx = sectionIndexFromSlot(slot);
-    os_unfair_lock_lock(&_lock);
-    _bankSlots[idx].bendSemis = static_cast<float>(semis);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::Sf2Bend;
+    cmd.i0 = sectionIndexFromSlot(slot);
+    cmd.f0 = static_cast<float>(semis);
+    [self pushCmd:cmd];
 }
 
 - (void)nativeBankModSlot:(NSString *)slot value:(double)value {
-    const int idx = sectionIndexFromSlot(slot);
-    const float mod = clampf(static_cast<float>(value), 0.0f, 1.0f);
-    os_unfair_lock_lock(&_lock);
-    _bankSlots[idx].modWheel = mod;
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::Sf2Mod;
+    cmd.i0 = sectionIndexFromSlot(slot);
+    cmd.f0 = clampf(static_cast<float>(value), 0.0f, 1.0f);
+    [self pushCmd:cmd];
 }
 
 - (void)nativeBankAllOffSlot:(NSString *)slot {
-    const int idx = sectionIndexFromSlot(slot);
-    std::array<std::shared_ptr<const nord::Sf2Bank>, nord::Sf2VoicePool::kRetiredCapacity> freed{};
-    os_unfair_lock_lock(&_lock);
-    _bankSlots[idx].sustainDown = false;
-    _sf2Pool.releaseSection(static_cast<nord::Sf2SectionKind>(idx));
-    _sf2Pool.reclaimRetiredBanks(freed);
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::Sf2AllOff;
+    cmd.i0 = sectionIndexFromSlot(slot);
+    [self pushCmd:cmd];
 }
 
 - (void)reclaimRetiredNativeBanks {
@@ -1954,34 +2278,15 @@ struct DspBusRoute {
 
 - (void)setFxParam:(NSString *)param numberValue:(double)value stringValue:(nullable NSString *)strValue section:(nullable NSString *)section layer:(nullable NSString *)layer {
     if (!param) return;
-    const std::string p = [param UTF8String];
-    const std::string s = strValue ? std::string([strValue UTF8String]) : std::string();
-    const std::string sec = section ? std::string([section UTF8String]) : std::string();
-    const float v = static_cast<float>(value);
-    const int layerIdx = (layer && [layer isEqualToString:@"B"]) ? 1 : 0;
-    os_unfair_lock_lock(&_lock);
-    if (p == "bass") _fx.setBass(v);
-    else if (p == "mid") _fx.setMid(v);
-    else if (p == "treble") _fx.setTreble(v);
-    else if (p == "comp") _fx.setComp(v);
-    else if (p == "chorus") _fx.setChorus(v);
-    else if (p == "delay") _fx.setDelay(v);
-    else if (p == "delayTime") _fx.setDelayTime(v);
-    else if (p == "delayFeedback") _fx.setDelayFeedback(v);
-    else if (p == "delayMode") _fx.setDelayMode(s);
-    else if (p == "reverb") _fx.setReverb(v);
-    else if (p == "reverbSize") _fx.setReverbSize(v);
-    else if (p == "reverbTone") _fx.setReverbTone(v);
-    else if (p == "reverbType") _fx.setReverbType(s);
-    else if (p == "mod1Type") _fx.setMod1Type(s);
-    else if (p == "mod1Rate") _fx.setMod1Rate(v);
-    else if (p == "mod1Amount") _fx.setMod1Amount(v);
-    else if (p == "modSend") _fx.setModSend(nord::MasterFxChain::sectionFromName(sec), v);
-    else if (p == "ampType") _fx.setAmpType(nord::MasterFxChain::sectionFromName(sec), s);
-    else if (p == "ampDrive") _fx.setAmpDrive(nord::MasterFxChain::sectionFromName(sec), v);
-    else if (p == "stringsCutoff") _fx.setStringsCutoff(layerIdx, v);
-    else if (p == "timbre") _fx.setPianoTimbre(static_cast<int>(std::llround(value)));
-    os_unfair_lock_unlock(&_lock);
+    DspCmd cmd;
+    cmd.type = DspCmdType::FxParam;
+    copyFixedStr(cmd.s0, sizeof(cmd.s0), param);
+    copyFixedStr(cmd.s1, sizeof(cmd.s1), strValue);
+    copyFixedStr(cmd.s2, sizeof(cmd.s2), section);
+    cmd.i0 = (layer && [layer isEqualToString:@"B"]) ? 1 : 0;
+    cmd.i1 = static_cast<int>(std::llround(value));
+    cmd.f0 = static_cast<float>(value);
+    [self pushCmd:cmd];
 }
 
 static inline void mixBusToABL(AudioBufferList *abl,
@@ -2047,6 +2352,21 @@ static inline void mixBusToABL(AudioBufferList *abl,
     if (!os_unfair_lock_trylock(&_lock)) {
         return;
     }
+
+    [self drainCmdQueueLocked];
+
+    // Smooth per-block parameter updates to eliminate zipper noise during fast fader moves
+    constexpr float kSmooth = 0.45f;
+    _synthSectionLevel += (_targetSynthSectionLevel - _synthSectionLevel) * kSmooth;
+    _organSectionLevel += (_targetOrganSectionLevel - _organSectionLevel) * kSmooth;
+    _pianoSectionLevel += (_targetPianoSectionLevel - _pianoSectionLevel) * kSmooth;
+    _stringsSectionLevel += (_targetStringsSectionLevel - _stringsSectionLevel) * kSmooth;
+    _pianoLayerLevelA += (_targetPianoLayerLevelA - _pianoLayerLevelA) * kSmooth;
+    _pianoLayerLevelB += (_targetPianoLayerLevelB - _pianoLayerLevelB) * kSmooth;
+    _synthLayerLevelA += (_targetSynthLayerLevelA - _synthLayerLevelA) * kSmooth;
+    _synthLayerLevelB += (_targetSynthLayerLevelB - _synthLayerLevelB) * kSmooth;
+    _stringsLayerLevelA += (_targetStringsLayerLevelA - _stringsLayerLevelA) * kSmooth;
+    _stringsLayerLevelB += (_targetStringsLayerLevelB - _stringsLayerLevelB) * kSmooth;
 
     const size_t bytes = sizeof(float) * static_cast<size_t>(nFrames);
     std::memset(_bufSynthAL.data(), 0, bytes);
@@ -2134,7 +2454,7 @@ static inline void mixBusToABL(AudioBufferList *abl,
     sf2Params.synthAttack = _synthA.params.attack;
     sf2Params.synthRelease = _synthA.params.release;
     sf2Params.maxActiveVoices = _studioMode ? 128 : 80;
-    sf2Params.useHermiteInterpolation = true;
+    sf2Params.useHermiteInterpolation = _studioMode;
 
     _sf2Pool.renderSplit(sf2Buses, sf2Params, nFrames);
     _contPad.render(_bufPadL.data(), _bufPadR.data(), nFrames, sr);
@@ -2189,7 +2509,7 @@ static inline void mixBusToABL(AudioBufferList *abl,
                             _bufSf2SynthBR[i] + _bufSf2StringsR[i] + _bufSf2StringsBR[i] +
                             _bufOrganR[i] + _bufPadR[i] + _bufChimeR[i];
         }
-        _fx.processMaster(_bufFxMixL.data(), _bufFxMixR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+        _fx.processMaster(_bufFxMixL.data(), _bufFxMixR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames, true);
         os_unfair_lock_unlock(&_lock);
         DspBusRoute mainRoute{0, 1, false, false};
         mixBusToABL(abl, bufCount, nFrames, _bufFxMixL.data(), _bufFxMixR.data(), mainRoute, mask);
@@ -2209,7 +2529,7 @@ static inline void mixBusToABL(AudioBufferList *abl,
             _bufFxMixL[i] = sumL;
             _bufFxMixR[i] = sumR;
         }
-        _fx.processMaster(_bufFxMixL.data(), _bufFxMixR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames);
+        _fx.processMaster(_bufFxMixL.data(), _bufFxMixR.data(), _bufModSendL.data(), _bufModSendR.data(), nFrames, false);
         for (int i = 0; i < nFrames; ++i) {
             _bufFxMixL[i] -= _bufFxDryL[i];
             _bufFxMixR[i] -= _bufFxDryR[i];
@@ -2234,6 +2554,13 @@ static inline void mixBusToABL(AudioBufferList *abl,
         mixBusToABL(abl, bufCount, nFrames, _bufPadL.data(), _bufPadR.data(), mainRoute, mask);
         mixBusToABL(abl, bufCount, nFrames, _bufChimeL.data(), _bufChimeR.data(), mainRoute, mask);
         mixBusToABL(abl, bufCount, nFrames, _bufFxMixL.data(), _bufFxMixR.data(), mainRoute, mask);
+        for (int b = 0; b < bufCount; ++b) {
+            float *ch = static_cast<float *>(abl->mBuffers[b].mData);
+            if (!ch) continue;
+            for (int i = 0; i < nFrames; ++i) {
+                ch[i] = nord::MasterFxChain::softLimit(ch[i]);
+            }
+        }
     }
 
     float peak = 0.0f;
@@ -2314,6 +2641,37 @@ static inline void mixBusToABL(AudioBufferList *abl,
         *mimeOut = [NSString stringWithUTF8String:asset.mimeType.c_str()] ?: @"application/octet-stream";
     }
     return [NSData dataWithBytes:asset.bytes.data() length:asset.bytes.size()];
+}
+
++ (NSDictionary<NSString *, id> *)extractNordBackupFromPath:(NSString *)backupPath outputDirectory:(NSString *)outputDir {
+    const char *srcUtf8 = [backupPath UTF8String];
+    const char *dstUtf8 = [outputDir UTF8String];
+    if (!srcUtf8 || !dstUtf8) {
+        return @{ @"ok": @NO, @"error": @"Caminho inválido para backup Nord." };
+    }
+    nord::NordBackupExtractResult res = nord::extractNordBackup(std::string(srcUtf8), std::string(dstUtf8));
+    NSMutableArray<NSDictionary<NSString *, id> *> *entries = [NSMutableArray arrayWithCapacity:res.entries.size()];
+    for (const auto &e : res.entries) {
+        NSString *nameStr = [NSString stringWithUTF8String:e.name.c_str()] ?: @"sound.bin";
+        NSString *pathStr = [NSString stringWithUTF8String:e.path.c_str()] ?: @"";
+        NSString *kindStr = [NSString stringWithUTF8String:e.kind.c_str()] ?: @"sample";
+        NSString *archStr = [NSString stringWithUTF8String:e.archivePath.c_str()] ?: nameStr;
+        [entries addObject:@{
+            @"name": nameStr,
+            @"path": pathStr,
+            @"size": @(static_cast<unsigned long long>(e.size)),
+            @"kind": kindStr,
+            @"archivePath": archStr
+        }];
+    }
+    return @{
+        @"ok": @(res.ok),
+        @"error": [NSString stringWithUTF8String:res.error.c_str()] ?: @"",
+        @"backupName": [NSString stringWithUTF8String:res.backupName.c_str()] ?: @"NordBackup",
+        @"entries": entries,
+        @"programCount": @(res.programCount),
+        @"skippedCount": @(res.skippedCount)
+    };
 }
 
 // ---------------- CoreAudio HAL Device Helpers ----------------

@@ -46,7 +46,7 @@ export const fx = {
   delay: (v) => nativeBridge.send("fx", { param: "delay", value: v }),
   delayTime: (v) => nativeBridge.send("fx", { param: "delayTime", value: v }),
   delayMode(m) {
-    if (!VALID_DELAYS.has(m) || m === state.delayMode) return;
+    if (!VALID_DELAYS.has(m)) return;
     state.delayMode = m;
     nativeBridge.send("fx", { param: "delayMode", value: m });
   },
@@ -60,7 +60,7 @@ export const fx = {
     nativeBridge.send("fx", { param: "perfMode", value: mode });
   },
   reverbType(t) {
-    if (!VALID_REVERBS.has(t) || t === state.reverbType) return;
+    if (!VALID_REVERBS.has(t)) return;
     state.reverbType = t;
     nativeBridge.send("fx", { param: "reverbType", value: t });
   },
@@ -73,7 +73,7 @@ export const fx = {
     nativeBridge.send("fx", { param: "reverbTone", value: v });
   },
   mod1Type(t) {
-    if (!VALID_MODS.has(t) || t === state.mod1Type) return;
+    if (!VALID_MODS.has(t)) return;
     state.mod1Type = t;
     nativeBridge.send("fx", { param: "mod1Type", value: t });
   },

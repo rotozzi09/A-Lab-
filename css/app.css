@@ -243,6 +243,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* ---------- Faders: tampa metálica com ranhuras num trilho rebaixado + coluna de LEDs ---------- */
 .fader {
   --v: .7;
+  --fader-travel: 90px;
   width: 36px; height: 126px; position: relative; flex: none; cursor: ns-resize; touch-action: none;
 }
 .fader .f-leds { position: absolute; left: 0; top: 6px; bottom: 22px; width: 5px; display: flex; flex-direction: column; gap: 3px; }
@@ -258,7 +259,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .fader .thumb {
   position: absolute; left: 11px; width: 22px; height: 16px; border-radius: 2px;
-  bottom: calc(13px + var(--v) * 90px);
+  bottom: calc(13px + var(--v) * var(--fader-travel, 90px));
   background:
     linear-gradient(180deg, transparent 0 7px, #e8261b 7px 9px, transparent 9px),
     repeating-linear-gradient(180deg, #ffffff 0 1px, #9ea1a6 1px 2px, #6f7277 2px 3px),
@@ -1849,11 +1850,47 @@ body.midi-learn [data-learn].learn-armed { outline: 2px solid #ff3b2a; animation
 }
 
 .model-cycle-btn {
-  background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer;
-  letter-spacing: inherit; text-transform: inherit; display: inline-flex; align-items: center; gap: 4px;
-  transition: color .15s;
+  width: 100%;
+  background: linear-gradient(180deg, #54575d 0, #3c3f44 50%, #2f3136 100%);
+  border: 0;
+  border-radius: 3px;
+  padding: 3px 6px;
+  margin-bottom: 3px;
+  font-family: inherit;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #f1f4f8;
+  cursor: pointer;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  white-space: nowrap;
+  box-shadow: 0 0 0 1px #0a0a0b, 0 1.5px 0 1px #0a0a0b, inset 0 1px 0 #ffffff2e;
+  transition: transform .06s, box-shadow .06s, background .12s, color .12s;
 }
-.model-cycle-btn:hover { color: #ff3a2e; }
+.model-cycle-btn::after {
+  content: "↻";
+  font-size: 9.5px;
+  line-height: 1;
+  color: #cbd5e1;
+  margin-left: auto;
+  flex: none;
+}
+.model-cycle-btn:hover {
+  background: linear-gradient(180deg, #5e6268 0, #46494f 50%, #373a40 100%);
+  color: #ffffff;
+}
+.model-cycle-btn:hover::after {
+  color: #ff5647;
+}
+.model-cycle-btn:active {
+  transform: translateY(1.5px);
+  box-shadow: 0 0 0 1px #0a0a0b, 0 0 0 1px #0a0a0b, inset 0 1px 2px #0008;
+}
 .preset-sel {
   width: 100%;
   margin: 4px 0 2px;

@@ -118,9 +118,14 @@ export function mountMidiLearn({ root, button, knobs, drawbars, notify, onLearnS
         `d:${cid}:${i}`,
         (el.getAttribute("aria-label") || `Drawbar ${i + 1}`) + (cid.endsWith("B") ? " B" : ""),
         (v) => {
-          const lv = api.get();
-          lv[i] = Math.round((v * 8) / 127);
-          api.set(lv);
+          const lvl = Math.round((v * 8) / 127);
+          if (api.setBar) {
+            api.setBar(i, lvl);
+          } else {
+            const lv = api.get();
+            lv[i] = lvl;
+            api.set(lv);
+          }
         },
         false,
         cid.endsWith("B") ? "Organ B" : "Organ"

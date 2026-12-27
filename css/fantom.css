@@ -57,11 +57,11 @@
 }
 
 /* Botões de borracha preta com legenda branca e LED no tema. */
-[data-skin="fantom"] :is(.btn, .mini, .rubber, .selector.multi button) {
+[data-skin="fantom"] :is(.btn, .mini, .rubber, .selector.multi button, .model-cycle-btn) {
   background: linear-gradient(180deg, #2c2e32 0, #212326 50%, #1a1b1e 100%);
   box-shadow: 0 0 0 1px #050506, 0 2px 0 1px #050506, 0 3px 4px #0009, inset 0 1px 0 #ffffff1c;
 }
-[data-skin="fantom"] :is(.btn, .mini, .rubber, .selector.multi button):hover { background: linear-gradient(180deg, #34363b 0, #282a2e 50%, #1f2023 100%); }
+[data-skin="fantom"] :is(.btn, .mini, .rubber, .selector.multi button, .model-cycle-btn):hover { background: linear-gradient(180deg, #34363b 0, #282a2e 50%, #1f2023 100%); }
 
 [data-skin="fantom"] :is(.btn.on, button.on, .mini.on, .rubber.on, .selector button.on, .lbtn.on) .led {
   background: #c91c12;

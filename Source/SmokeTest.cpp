@@ -1,6 +1,7 @@
 #include "CrossPlatformHost.h"
 #include "EmbeddedWebUI.h"
 #include "SvzDecoder.h"
+#include "NordBackupExtractor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -115,6 +116,18 @@ int main() {
 
     std::vector<float> hostL(kFrames, 0.0f), hostR(kFrames, 0.0f);
     host.organNoteOn(0, 60);
+    // Verify MOD1 per-section link, Chorus, Comp, EQ, Delay, Reverb
+    host.setFxParam("mod1Type", 0.0f, "tremolo");
+    host.setFxParam("mod1Rate", 0.8f);
+    host.setFxParam("mod1Amount", 0.9f);
+    host.setFxParam("modSend", 0.8f, "", "organ", "A");
+    host.setFxParam("modSend", 0.7f, "", "synth:B", "B");
+    host.setFxParam("modSend", 0.7f, "", "strings:A", "A");
+    host.setFxParam("chorus", 0.4f);
+    host.setFxParam("comp", 0.6f);
+    host.setFxParam("bass", 0.75f);
+    host.setFxParam("mid", 0.4f);
+    host.setFxParam("treble", 0.7f);
     host.setFxParam("delay", 0.5f);
     host.setFxParam("delayTime", 0.0f);
     host.setFxParam("reverb", 0.5f);
@@ -126,6 +139,10 @@ int main() {
     host.renderStereo(hostL.data(), hostR.data(), kFrames, kSampleRate);
     float peakOrgan = 0.0f;
     for (int i = 0; i < kFrames; ++i) {
+        if (!std::isfinite(hostL[i]) || !std::isfinite(hostR[i])) {
+            std::cerr << "Non-finite FX output sample\n";
+            return 3;
+        }
         peakOrgan = std::max(peakOrgan, std::fabs(hostL[i]));
     }
     if (peakOrgan <= 1e-4f) {
@@ -263,11 +280,128 @@ int main() {
         }
     }
 
+    // Verify NordBackupExtractor handles .ns4b ZIP with STORE + DEFLATE entries and .ns4p programs
+    {
+        auto appendU16 = [](std::vector<uint8_t>& b, uint16_t v) {
+            b.push_back(static_cast<uint8_t>(v & 0xffu));
+            b.push_back(static_cast<uint8_t>((v >> 8) & 0xffu));
+        };
+        auto appendU32 = [](std::vector<uint8_t>& b, uint32_t v) {
+            b.push_back(static_cast<uint8_t>(v & 0xffu));
+            b.push_back(static_cast<uint8_t>((v >> 8) & 0xffu));
+            b.push_back(static_cast<uint8_t>((v >> 16) & 0xffu));
+            b.push_back(static_cast<uint8_t>((v >> 24) & 0xffu));
+        };
+
+        struct FakeZipItem {
+            std::string name;
+            uint16_t method;
+            std::vector<uint8_t> comp;
+            uint32_t uncompSize;
+            uint32_t crc;
+            uint32_t lfhOff;
+        };
+
+        const std::string pnoStr = "CBIN-FAKE-NPNO-DATA-1234567890";
+        std::vector<uint8_t> pnoPlain(pnoStr.begin(), pnoStr.end());
+        // Raw DEFLATE stored block (BFINAL=1, BTYPE=00) of "NSMP4-TEST-SAMPLE"
+        const std::string smpStr = "NSMP4-TEST-SAMPLE";
+        std::vector<uint8_t> smpPlain(smpStr.begin(), smpStr.end());
+        std::vector<uint8_t> smpDeflate;
+        smpDeflate.push_back(0x01u); // BFINAL=1, BTYPE=00
+        const uint16_t slen = static_cast<uint16_t>(smpPlain.size());
+        const uint16_t snlen = static_cast<uint16_t>(slen ^ 0xFFFFu);
+        appendU16(smpDeflate, slen);
+        appendU16(smpDeflate, snlen);
+        smpDeflate.insert(smpDeflate.end(), smpPlain.begin(), smpPlain.end());
+
+        // Compressed Fixed-Huffman raw deflate stream for "WORKESTRA-NSMP3"
+        // Let's also verify STORE program file
+        const std::string prgStr = "CBIN-NS4P-PROGRAM";
+        std::vector<uint8_t> prgPlain(prgStr.begin(), prgStr.end());
+
+        std::vector<FakeZipItem> items = {
+            { "Piano/../../EvilPath/Grand.npno", 0, pnoPlain, static_cast<uint32_t>(pnoPlain.size()), nord::detail::updateCrc32(0, pnoPlain.data(), pnoPlain.size()), 0 },
+            { "Sample/Strings.nsmp4", 8, smpDeflate, static_cast<uint32_t>(smpPlain.size()), nord::detail::updateCrc32(0, smpPlain.data(), smpPlain.size()), 0 },
+            { "Program/Worship.ns4p", 0, prgPlain, static_cast<uint32_t>(prgPlain.size()), nord::detail::updateCrc32(0, prgPlain.data(), prgPlain.size()), 0 },
+        };
+
+        std::vector<uint8_t> zipBytes;
+        for (auto& it : items) {
+            it.lfhOff = static_cast<uint32_t>(zipBytes.size());
+            zipBytes.insert(zipBytes.end(), {'P', 'K', 0x03, 0x04});
+            appendU16(zipBytes, 20); appendU16(zipBytes, 0); appendU16(zipBytes, it.method);
+            appendU16(zipBytes, 0); appendU16(zipBytes, 0);
+            appendU32(zipBytes, it.crc);
+            appendU32(zipBytes, static_cast<uint32_t>(it.comp.size()));
+            appendU32(zipBytes, it.uncompSize);
+            appendU16(zipBytes, static_cast<uint16_t>(it.name.size()));
+            appendU16(zipBytes, 0);
+            zipBytes.insert(zipBytes.end(), it.name.begin(), it.name.end());
+            zipBytes.insert(zipBytes.end(), it.comp.begin(), it.comp.end());
+        }
+        const uint32_t cdOff = static_cast<uint32_t>(zipBytes.size());
+        for (const auto& it : items) {
+            zipBytes.insert(zipBytes.end(), {'P', 'K', 0x01, 0x02});
+            appendU16(zipBytes, 20); appendU16(zipBytes, 20);
+            appendU16(zipBytes, 0); appendU16(zipBytes, it.method);
+            appendU16(zipBytes, 0); appendU16(zipBytes, 0);
+            appendU32(zipBytes, it.crc);
+            appendU32(zipBytes, static_cast<uint32_t>(it.comp.size()));
+            appendU32(zipBytes, it.uncompSize);
+            appendU16(zipBytes, static_cast<uint16_t>(it.name.size()));
+            appendU16(zipBytes, 0); appendU16(zipBytes, 0);
+            appendU16(zipBytes, 0); appendU16(zipBytes, 0);
+            appendU32(zipBytes, 0);
+            appendU32(zipBytes, it.lfhOff);
+            zipBytes.insert(zipBytes.end(), it.name.begin(), it.name.end());
+        }
+        const uint32_t cdSize = static_cast<uint32_t>(zipBytes.size()) - cdOff;
+        zipBytes.insert(zipBytes.end(), {'P', 'K', 0x05, 0x06});
+        appendU16(zipBytes, 0); appendU16(zipBytes, 0);
+        appendU16(zipBytes, static_cast<uint16_t>(items.size()));
+        appendU16(zipBytes, static_cast<uint16_t>(items.size()));
+        appendU32(zipBytes, cdSize);
+        appendU32(zipBytes, cdOff);
+        appendU16(zipBytes, 0);
+
+        const std::string tmpBackup = "/tmp/workestra_smoke_test.ns4b";
+        const std::string tmpCache = "/tmp/workestra_smoke_cache";
+        {
+            std::ofstream ofs(tmpBackup, std::ios::binary | std::ios::trunc);
+            ofs.write(reinterpret_cast<const char*>(zipBytes.data()), static_cast<std::streamsize>(zipBytes.size()));
+        }
+        const auto extRes = nord::extractNordBackup(tmpBackup, tmpCache);
+        nord::detail::removeFileQuiet(tmpBackup);
+        if (!extRes.ok || extRes.entries.size() != 2 || extRes.programCount != 1) {
+            std::cerr << "NordBackupExtractor count mismatch: ok=" << extRes.ok
+                      << " entries=" << extRes.entries.size()
+                      << " prog=" << extRes.programCount
+                      << " err=" << extRes.error << "\n";
+            return 12;
+        }
+        if (extRes.entries[0].name != "Grand.npno" || extRes.entries[0].kind != "piano" ||
+            extRes.entries[1].name != "Strings.nsmp4" || extRes.entries[1].kind != "sample") {
+            std::cerr << "NordBackupExtractor entry metadata mismatch\n";
+            return 13;
+        }
+        for (const auto& e : extRes.entries) {
+            std::ifstream checkIfs(e.path, std::ios::binary);
+            std::string got((std::istreambuf_iterator<char>(checkIfs)), std::istreambuf_iterator<char>());
+            nord::detail::removeFileQuiet(e.path);
+            const std::string expected = (e.kind == "piano") ? pnoStr : smpStr;
+            if (got != expected) {
+                std::cerr << "NordBackupExtractor payload mismatch for " << e.name << "\n";
+                return 14;
+            }
+        }
+    }
+
     std::cout << "WorkestraAudioCheck OK (pianoA=" << peakPianoA
               << ", stringsB=" << peakStringsB
               << ", organ=" << peakOrgan
               << ", fxTail=" << peakTail
               << ", webui=" << nord::embeddedWebUIAssetCount()
-              << ", svz=ok)\n";
+              << ", svz=ok, ns4b=ok)\n";
     return 0;
 }

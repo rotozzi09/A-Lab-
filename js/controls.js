@@ -171,9 +171,20 @@ export function mountDrawbars(el, bars, initial, onChange) {
     }, { capture: true });
     render();
     el.appendChild(d);
-    return { set: (lvl) => { levels[i] = lvl; render(); onChange(i, lvl); } };
+    const setBar = (lvl, quiet = false, force = false) => {
+      const next = Math.max(0, Math.min(8, Math.round(Number(lvl) || 0)));
+      if (!force && next === levels[i]) return;
+      levels[i] = next;
+      render();
+      if (!quiet) onChange(i, next);
+    };
+    return { set: (lvl) => setBar(lvl, false, true), setBar: (lvl, quiet = false) => setBar(lvl, quiet, false) };
   });
-  return { get: () => [...levels], set: (arr) => arr.forEach((l, i) => items[i].set(l)) };
+  return {
+    get: () => [...levels],
+    set: (arr) => arr.forEach((l, i) => items[i]?.set(l)),
+    setBar: (i, lvl, quiet = false) => items[i]?.setBar(lvl, quiet),
+  };
 }
 
 // Display de 7 segmentos em SVG (segmentos apagados visíveis, acesos com brilho).
@@ -228,24 +239,25 @@ export function mountWheels(el, onBend, onMod) {
   const stick = el.querySelector(".stick");
   const modw = el.querySelector(".modw");
   let bend = 0, mod = 0;
-  const setBend = (b) => {
+  const setBend = (b, quiet = false) => {
     bend = Math.max(-1, Math.min(1, b));
     stick.style.setProperty("--b", bend);
     stick.setAttribute("aria-valuenow", Math.round(bend * 100));
-    onBend(bend);
+    if (!quiet) onBend(bend);
   };
-  const setMod = (m) => {
+  const setMod = (m, quiet = false) => {
     mod = clamp01(m);
     modw.style.setProperty("--m", mod);
     modw.setAttribute("aria-valuenow", Math.round(mod * 100));
-    onMod(mod);
+    if (!quiet) onMod(mod);
   };
   stick.addEventListener("pointerdown", (e) => {
     stick.setPointerCapture(e.pointerId);
     const r = stick.getBoundingClientRect();
     const x0 = e.clientX;
+    const span = Math.max(24, r.width * 0.7);
     stick.classList.add("grab");
-    const move = (ev) => setBend((ev.clientX - x0) / (r.width / 2));
+    const move = (ev) => setBend((ev.clientX - x0) / span);
     const up = () => {
       stick.classList.remove("grab");
       stick.removeEventListener("pointermove", move);
@@ -264,9 +276,10 @@ export function mountWheels(el, onBend, onMod) {
   });
   stick.addEventListener("keyup", (e) => { if (e.key.startsWith("Arrow")) setBend(0); });
   stick.addEventListener("blur", () => bend && setBend(0));
-  dragValue(modw, () => mod, setMod, 120);
+  dragValue(modw, () => mod, (m) => setMod(m), 120);
   setBend(0);
   setMod(0);
+  return { setBend, setMod, getBend: () => bend, getMod: () => mod };
 }
 
 // Teclado de 88 teclas (A0–C8). onNote(nota, velocity | 0).

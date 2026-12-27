@@ -54,6 +54,8 @@ export function mountAudioMidi({
   keyOff,
   onNativeNoteVisual,
   onNativeSustainVisual,
+  onNativeModVisual,
+  onNativeBendVisual,
   setSustain,
   setMod,
   setBend,
@@ -69,7 +71,7 @@ export function mountAudioMidi({
     activeOutputChannels: null,
     activeInputChannels: null,
     sampleRate: null,
-    bufferSamples: 256,
+    bufferSamples: 512,
     midiInputId: "all",
     enabledMidiInputIds: null,
     midiChannel: "all",
@@ -117,8 +119,8 @@ export function mountAudioMidi({
   let nativeAudioState = {
     driverMode: state.driverMode,
     sampleRate: Number(state.sampleRate) || 44100,
-    bufferSamples: Number(state.bufferSamples) || 256,
-    latencyMs: ((Number(state.bufferSamples) || 256) / (Number(state.sampleRate) || 44100)) * 1000,
+    bufferSamples: Number(state.bufferSamples) || 512,
+    latencyMs: ((Number(state.bufferSamples) || 512) / (Number(state.sampleRate) || 44100)) * 1000,
     running: nativeBridge.active,
     activeDeviceName: nativeBridge.active ? "Saída Padrão do macOS" : "Modo Web (Sem Hardware)",
     activeInputDeviceName: "Entrada Padrão",
@@ -287,6 +289,8 @@ export function mountAudioMidi({
       if (cmd === 0x90 && b > 0) onNativeNoteVisual?.(a, b);
       else if (cmd === 0x80 || (cmd === 0x90 && b === 0)) onNativeNoteVisual?.(a, 0);
       else if (cmd === 0xb0 && a === 64) onNativeSustainVisual?.(b >= 64);
+      else if (cmd === 0xb0 && a === 1) onNativeModVisual?.(b / 127);
+      else if (cmd === 0xe0) onNativeBendVisual?.((((b << 7) | a) - 8192) / 8192);
       else if (cmd === 0xc0) onProgramChange?.(a % 8);
       return;
     }
@@ -313,7 +317,7 @@ export function mountAudioMidi({
 
   function updateSummaryAndAlerts() {
     const sr = Math.round(nativeAudioState.sampleRate || 44100);
-    const buf = Number(nativeAudioState.bufferSamples) || Number(state.bufferSamples) || 256;
+    const buf = Number(nativeAudioState.bufferSamples) || Number(state.bufferSamples) || 512;
     const lat = Number.isFinite(nativeAudioState.latencyMs) ? nativeAudioState.latencyMs : (buf / sr) * 1000;
     const activeOut = nativeAudioState.activeOutputChannels || [0, 1];
     const midiInputsCount = (nativeAudioState.midiInputs || []).length;

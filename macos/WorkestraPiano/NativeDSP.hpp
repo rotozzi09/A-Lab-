@@ -82,6 +82,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Encrypted in-binary WebUI assets (no loose WebUI folder)
 + (nullable NSData *)embeddedWebUIDataForPath:(NSString *)path mimeType:(NSString * _Nullable * _Nullable)mimeOut;
 
+// Nord backup/restore archive (.ns4b/.ns3fb/.ns3b/.ns2b/.ne6b/.ne5b/.nl4b) extractor
++ (NSDictionary<NSString *, id> *)extractNordBackupFromPath:(NSString *)backupPath outputDirectory:(NSString *)outputDir;
+
 // CoreAudio HAL device management
 + (NSArray<NSDictionary<NSString *, id> *> *)listOutputDevices;
 + (NSArray<NSDictionary<NSString *, id> *> *)listInputDevices;

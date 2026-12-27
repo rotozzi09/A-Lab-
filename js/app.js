@@ -259,12 +259,16 @@ const knobs = mountContinuous(document, (param, v) => {
 
   if (head === "amp") {
     const key = parts.length === 4 ? `${parts[1]}:${parts[2]}` : parts[1];
-    return fx.ampDrive(key, v);
+    fx.ampDrive(key, v);
+    refreshFxLeds();
+    return;
   }
 
   if (head === "fx" && parts[1]) {
     const key = parts.length === 4 ? `${parts[1]}:${parts[2]}` : parts[1];
-    return fx.modSend(key, v);
+    fx.modSend(key, v);
+    refreshFxLeds();
+    return;
   }
 
   if (head === "B" && SYNTH.has(parts[1])) return synthApiB.set(parts[1], v);    // B.<param> = synth da layer B
@@ -276,10 +280,14 @@ const knobs = mountContinuous(document, (param, v) => {
   // Se aumentou o Amount do Mod e nenhuma seção está enviando som para o FX,
   // ativa automaticamente o envio na seção ativa para o efeito soar e o LED acender
   if (param === "modAmount" && v > 0.001 && panelReady && !isRecalling) {
-    const AMP_SEND_KEYS = ["organ", "piano", "synth:A", "synth:B", "strings:A", "strings:B"];
-    const anySend = AMP_SEND_KEYS.some((k) => kv(`fx.${k}.send`) > 0.001);
+    const MOD_SEND_KNOBS = ["organ", "piano", "synth.A", "synth.B", "strings.A", "strings.B"];
+    const anySend = MOD_SEND_KNOBS.some((k) => kv(`fx.${k}.send`) > 0.001);
     if (!anySend) {
-      const targetSec = (state?.on?.piano ?? true) ? "piano" : (state?.on?.synth ? "synth.A" : (state?.on?.organ ? "organ" : "piano"));
+      const targetSec = (state?.on?.piano ?? true)
+        ? "piano"
+        : (state?.on?.synth ? `synth.${state?.focus?.synth || "A"}`
+          : (state?.on?.strings ? `strings.${state?.focus?.strings || "A"}`
+            : (state?.on?.organ ? "organ" : "piano")));
       knobs.get(`fx.${targetSec}.send`)?.set(0.7);
     }
   }
@@ -360,15 +368,44 @@ const cycleOrganVib = () => {
 };
 $("organVibCycleBtn")?.addEventListener("click", cycleOrganVib);
 
+const PIANO_CURVES = [
+  { val: "0.6", label: "SOFT" },
+  { val: "1", label: "MED" },
+  { val: "1.6", label: "HARD" },
+];
+const cyclePianoDynamics = () => {
+  const current = String(selectors.curve.get() ?? "1");
+  const idx = PIANO_CURVES.findIndex((c) => c.val === current);
+  const next = PIANO_CURVES[(idx >= 0 ? idx + 1 : 0) % PIANO_CURVES.length];
+  selectors.curve.set(next.val);
+  oled(null, `Piano Dynamics: ${next.label}`, layerSummary(), 0);
+};
+$("pianoDynamicsCycleBtn")?.addEventListener("click", cyclePianoDynamics);
+
+const PIANO_TIMBRES = [
+  { val: "0", label: "OFF" },
+  { val: "1", label: "SOFT" },
+  { val: "2", label: "MID" },
+  { val: "3", label: "BRIGHT" },
+];
+const cyclePianoTimbre = () => {
+  const current = String(selectors.timbre.get() ?? "0");
+  const idx = PIANO_TIMBRES.findIndex((t) => t.val === current);
+  const next = PIANO_TIMBRES[(idx >= 0 ? idx + 1 : 0) % PIANO_TIMBRES.length];
+  selectors.timbre.set(next.val);
+  oled(null, `Piano Timbre: ${next.label}`, layerSummary(), 0);
+};
+$("pianoTimbreCycleBtn")?.addEventListener("click", cyclePianoTimbre);
+
 // LED "ativo" dos blocos de efeito e do Amp de cada seção (regras do nativo).
 // Os callbacks dos controles já disparam durante a montagem, antes de knobs/selectors existirem:
 // `var` (içada como undefined) evita o erro de TDZ até o painel ficar pronto.
 var panelReady = false; // eslint-disable-line no-var
 const kv = (p) => knobs.get(p)?.get() ?? 0;
+const MOD_SEND_KNOB_KEYS = ["organ", "piano", "synth.A", "synth.B", "strings.A", "strings.B"];
 function refreshFxLeds() {
   if (!panelReady) return;
-  const AMP_SEND_KEYS = ["organ", "piano", "synth:A", "synth:B", "strings:A", "strings:B", "synth", "strings"];
-  const anySend = AMP_SEND_KEYS.some((k) => kv(`fx.${k}.send`) > 0.001);
+  const anySend = MOD_SEND_KNOB_KEYS.some((k) => kv(`fx.${k}.send`) > 0.001);
   const active = {
     mod: kv("modAmount") > 0.001 && anySend,
     delay: kv("delay") > 0.001,
@@ -388,13 +425,17 @@ panelReady = true;
 // Permite alternar o efeito clicando no título ou LED do bloco
 const fxBlockToggles = {
   mod: () => {
-    const anySend = SECTIONS.some((s) => kv(`fx.${s}.send`) > 0.001);
-    const targetSec = (state?.on?.piano ?? true) ? "piano" : (state?.on?.synth ? "synth" : "organ");
+    const anySend = MOD_SEND_KNOB_KEYS.some((k) => kv(`fx.${k}.send`) > 0.001);
+    const targetSec = (state?.on?.piano ?? true)
+      ? "piano"
+      : (state?.on?.synth ? `synth.${state?.focus?.synth || "A"}`
+        : (state?.on?.strings ? `strings.${state?.focus?.strings || "A"}`
+          : (state?.on?.organ ? "organ" : "piano")));
     if (anySend && kv("modAmount") > 0.001) {
-      SECTIONS.forEach((s) => knobs.get(`fx.${s}.send`)?.set(0));
+      MOD_SEND_KNOB_KEYS.forEach((k) => knobs.get(`fx.${k}.send`)?.set(0));
     } else {
       if (kv("modAmount") < 0.05) knobs.get("modAmount")?.set(0.5);
-      knobs.get(`fx.${targetSec}.send`)?.set(0.7);
+      if (!anySend) knobs.get(`fx.${targetSec}.send`)?.set(0.7);
     }
   },
   delay: () => {
@@ -440,6 +481,8 @@ const midiLearn = mountMidiLearn({
 midiLearn?.registerTarget?.($("organModelCycleBtn"), "organ:cycleModel", "Organ Model Cycle", () => cycleOrganModel(), true, "Organ");
 midiLearn?.registerTarget?.($("organPercCycleBtn"), "organ:cyclePerc", "Organ Percussion Cycle", () => cycleOrganPerc(), true, "Organ");
 midiLearn?.registerTarget?.($("organVibCycleBtn"), "organ:cycleVib", "Organ Vib/Chorus Cycle", () => cycleOrganVib(), true, "Organ");
+midiLearn?.registerTarget?.($("pianoDynamicsCycleBtn"), "piano:cycleDynamics", "Piano Dynamics Cycle", () => cyclePianoDynamics(), true, "Piano");
+midiLearn?.registerTarget?.($("pianoTimbreCycleBtn"), "piano:cycleTimbre", "Piano Timbre Cycle", () => cyclePianoTimbre(), true, "Piano");
 
 // ---------- Seções e layers ----------
 function setOn(section, on) {
@@ -736,18 +779,24 @@ addEventListener("keyup", (e) => {
 
 // Pitch stick e mod wheel (±2 semitons em piano e synth; mod = vibrato do synth + CC1 do piano), nas duas layers.
 const BEND_RANGE = 2;
-function setBend(x) {
+function sendBendDSP(x) {
   const v = Math.max(0, Math.min(16383, Math.round(8192 + x * 8191)));
-  if (state.on.piano) { piano.pitchBend(v); piano.B.pitchBend(v); }
-  if (state.on.synth) { synthApi.bend(x * BEND_RANGE); synthApiB.bend(x * BEND_RANGE); }
-  if (state.on.strings) { strings.pitchBend(v); strings.B.pitchBend(v); }
+  piano.pitchBend(v); piano.B.pitchBend(v);
+  synthApi.bend(x * BEND_RANGE); synthApiB.bend(x * BEND_RANGE);
+  strings.pitchBend(v); strings.B.pitchBend(v);
+}
+function sendModDSP(m) {
+  piano.modWheel(m); piano.B.modWheel(m);
+  synthApi.mod(m); synthApiB.mod(m);
+  strings.modWheel(m); strings.B.modWheel(m);
+}
+const wheels = mountWheels($("wheels"), sendBendDSP, sendModDSP);
+function setBend(x) {
+  wheels.setBend(x);
 }
 function setMod(m) {
-  if (state.on.piano) { piano.modWheel(m); piano.B.modWheel(m); }
-  if (state.on.synth) { synthApi.mod(m); synthApiB.mod(m); }
-  if (state.on.strings) { strings.modWheel(m); strings.B.modWheel(m); }
+  wheels.setMod(m);
 }
-mountWheels($("wheels"), setBend, setMod);
 
 // Gerenciamento completo de Áudio e MIDI nativo macOS (CoreAudio + CoreMIDI)
 audioMidi = mountAudioMidi({
@@ -776,6 +825,8 @@ audioMidi = mountAudioMidi({
     $("sustainBtn").setAttribute("aria-pressed", down);
     oledStatus();
   },
+  onNativeModVisual: (m) => wheels.setMod(m, true),
+  onNativeBendVisual: (b) => wheels.setBend(b, true),
   setSustain,
   setMod,
   setBend,
@@ -835,7 +886,7 @@ function renderPianoList() {
   const list = pianoSounds[L] || [];
   const cur = loadedIndex[L];
   if (!list.length) {
-    ul.innerHTML = `<li class="empty">Solte .sf2, .sf3, .sfz, .npno, .nsmp*, .wav, .aiff, .flac, .ogg ou .mp3 aqui</li>`;
+    ul.innerHTML = `<li class="empty">Solte .sf2, .sf3, .sfz, .npno, .nsmp*, .ns4b, .wav, .aiff, .flac, .ogg ou .mp3 aqui</li>`;
     renderPianoPresetSelector(L);
     return;
   }
@@ -1121,14 +1172,115 @@ function restoreSoundListsState() {
 }
 
 const isNord = (name) => /\.(npno|nsmp|nsmp3|nsmp4)$/i.test(name);
+const isNordBackup = (name) => /\.(ns4b|ns3fb|ns3b|ns2b|ne6b|ne5b|nl4b)$/i.test(name);
 const isFantom = (name) => /\.svz$/i.test(name);
 const isWav = (name) => /\.wav$/i.test(name);
+
+function upsertSoundItem(targetList, item) {
+  let i = targetList.findIndex((s) =>
+    s.name === item.name &&
+    ((item.nativePath && s.nativePath === item.nativePath) || s.size === item.size)
+  );
+  if (i < 0) {
+    targetList.push({ ...item });
+    i = targetList.length - 1;
+  } else {
+    if (item.nativePath) targetList[i].nativePath = item.nativePath;
+    if (item.file) {
+      targetList[i].file = item.file;
+      targetList[i].slice = item.slice;
+    }
+    targetList[i].size = item.size || targetList[i].size;
+    attachNativeSlice(targetList[i]);
+  }
+  return i;
+}
+
+function makeSoundEntryFromBackupItem(e) {
+  const base = {
+    name: e.name,
+    size: e.size || 0,
+    nord: isNord(e.name),
+    fantom: isFantom(e.name),
+    wav: isWav(e.name),
+  };
+  if (e.path) {
+    return attachNativeSlice({ ...base, nativePath: e.path });
+  }
+  if (e.file) {
+    return { ...base, file: e.file, slice: (a, b) => e.file.slice(a, b) };
+  }
+  return attachNativeSlice(base);
+}
+
+function applyExtractedNordBackup(res, targetModule = "piano", pianoLayer = "A") {
+  const entries = Array.isArray(res?.entries) ? res.entries : [];
+  const pianoItems = entries.filter((e) => e.kind === "piano");
+  const sampleItems = entries.filter((e) => e.kind !== "piano");
+
+  let firstPianoIdx = -1;
+  let firstStringsIdx = -1;
+  let firstSynthIdx = -1;
+
+  for (const e of pianoItems) {
+    const idx = upsertSoundItem(pianoSounds[pianoLayer], makeSoundEntryFromBackupItem(e));
+    if (firstPianoIdx < 0) firstPianoIdx = idx;
+  }
+  for (const e of sampleItems) {
+    const sIdx = upsertSoundItem(stringsSounds, makeSoundEntryFromBackupItem(e));
+    if (firstStringsIdx < 0) firstStringsIdx = sIdx;
+    const synIdx = upsertSoundItem(synthSounds, makeSoundEntryFromBackupItem(e));
+    if (firstSynthIdx < 0) firstSynthIdx = synIdx;
+    if (targetModule === "piano" && pianoItems.length === 0) {
+      const pIdx = upsertSoundItem(pianoSounds[pianoLayer], makeSoundEntryFromBackupItem(e));
+      if (firstPianoIdx < 0) firstPianoIdx = pIdx;
+    }
+  }
+
+  saveSoundListsState();
+  renderPianoList();
+  renderStringsList();
+  renderSynthList();
+
+  return {
+    pianoCount: pianoItems.length,
+    sampleCount: sampleItems.length,
+    programCount: Number(res?.programCount) || 0,
+    firstPianoIdx,
+    firstStringsIdx,
+    firstSynthIdx,
+  };
+}
+
 async function addNativePickedEntries(picked, module = "piano", layer = null) {
   if (!Array.isArray(picked) || !picked.length) return;
   const pianoLayer = layer || state.focus.piano || "A";
   const targetList = module === "piano" ? pianoSounds[pianoLayer] : (module === "strings" ? stringsSounds : synthSounds);
   let first = -1;
+  let firstBackupSummary = null;
+
   for (const f of picked) {
+    if (isNordBackup(f.name)) {
+      const label = f.name.replace(/\.(ns4b|ns3fb|ns3b|ns2b|ne6b|ne5b|nl4b)$/i, "");
+      oled(label, "Extraindo backup Nord…", null, 0.15);
+      loadNotice(label, "Extraindo backup Nord (.ns4b)…", 0.25);
+      const res = await nativeBridge.request("extractNordBackup", { name: f.name, path: f.path });
+      if (!res?.ok) {
+        const errMsg = res?.error || "Falha ao abrir arquivo de backup Nord.";
+        oled(label, "Erro ao abrir backup", errMsg, 0);
+        loadNoticeFail(errMsg);
+        continue;
+      }
+      const sum = applyExtractedNordBackup(res, module, pianoLayer);
+      firstBackupSummary = { label, ...sum };
+      if (first < 0) {
+        if (module === "piano" && sum.firstPianoIdx >= 0) first = sum.firstPianoIdx;
+        else if (module === "strings" && sum.firstStringsIdx >= 0) first = sum.firstStringsIdx;
+        else if (module === "synth" && sum.firstSynthIdx >= 0) first = sum.firstSynthIdx;
+      }
+      continue;
+    }
+
     const entry = attachNativeSlice({
       name: f.name,
       size: f.size || 0,
@@ -1137,24 +1289,41 @@ async function addNativePickedEntries(picked, module = "piano", layer = null) {
       fantom: isFantom(f.name),
       wav: isWav(f.name),
     });
-    let i = targetList.findIndex((s) => s.name === entry.name && (s.nativePath === entry.nativePath || s.size === entry.size));
-    if (i < 0) {
-      targetList.push(entry);
-      i = targetList.length - 1;
-    } else {
-      targetList[i].nativePath = entry.nativePath;
-      attachNativeSlice(targetList[i]);
-    }
+    const i = upsertSoundItem(targetList, entry);
     if (first < 0) first = i;
   }
+
   saveSoundListsState();
   if (module === "piano") renderPianoList();
   else if (module === "strings") renderStringsList();
   else if (module === "synth") renderSynthList();
+
   if (first >= 0) {
-    if (module === "piano") selectPiano(first, pianoLayer);
-    else if (module === "strings") selectStrings(first, state.focus.strings);
-    else if (module === "synth") selectSynthSound(first);
+    if (module === "piano") await selectPiano(first, pianoLayer);
+    else if (module === "strings") await selectStrings(first, state.focus.strings);
+    else if (module === "synth") await selectSynthSound(first);
+  } else if (firstBackupSummary?.pianoCount > 0 && firstBackupSummary.firstPianoIdx >= 0) {
+    await selectPiano(firstBackupSummary.firstPianoIdx, pianoLayer);
+  } else if (firstBackupSummary?.sampleCount > 0 && firstBackupSummary.firstStringsIdx >= 0) {
+    await selectStrings(firstBackupSummary.firstStringsIdx, state.focus.strings);
+  }
+
+  if (firstBackupSummary) {
+    const total = firstBackupSummary.pianoCount + firstBackupSummary.sampleCount;
+    if (total === 0) {
+      const msg = firstBackupSummary.programCount > 0
+        ? `${firstBackupSummary.programCount} programas (.ns4p) sem .npno/.nsmp`
+        : "Nenhum timbre .npno/.nsmp encontrado no backup";
+      oled(firstBackupSummary.label, msg, layerSummary(), 0);
+      loadNoticeDone();
+    } else {
+      oled(
+        `${firstBackupSummary.label} (Backup)`,
+        `${firstBackupSummary.pianoCount} pianos · ${firstBackupSummary.sampleCount} samples`,
+        layerSummary(),
+        0
+      );
+    }
   }
 }
 
@@ -1179,18 +1348,45 @@ async function addFiles(files, module = "piano", layer = null) {
   const pianoLayer = layer || state.focus.piano || "A";
   files = [...files]; // o FileList do drop/input pode esvaziar depois do primeiro await
   let first = -1; // o arquivo aberto (or o primeiro de vários) vai para a layer em foco
+  let firstBackupSummary = null;
+
   for (const f of files) {
+    if (isNordBackup(f.name)) {
+      const label = f.name.replace(/\.(ns4b|ns3fb|ns3b|ns2b|ne6b|ne5b|nl4b)$/i, "");
+      oled(label, "Extraindo backup Nord…", null, 0.1);
+      loadNotice(label, "Extraindo backup Nord (.ns4b)…", 0.15);
+      try {
+        const { extractNordBackup } = await import("./nord.js");
+        const res = await extractNordBackup(f, {
+          onProgress: (p) => {
+            const pct = Math.round(p * 100);
+            oled(null, `Extraindo backup… ${pct}%`, null, p);
+            loadNotice(null, `Extraindo backup… ${pct}%`, Math.max(0.1, p));
+          },
+        });
+        const sum = applyExtractedNordBackup(res, module, pianoLayer);
+        firstBackupSummary = { label, ...sum };
+        if (first < 0) {
+          if (module === "piano" && sum.firstPianoIdx >= 0) first = sum.firstPianoIdx;
+          else if (module === "strings" && sum.firstStringsIdx >= 0) first = sum.firstStringsIdx;
+          else if (module === "synth" && sum.firstSynthIdx >= 0) first = sum.firstSynthIdx;
+        }
+      } catch (err) {
+        console.error(err);
+        const msg = String(err?.message || err || "Falha ao extrair backup Nord");
+        oled(label, "Erro no backup Nord", msg, 0);
+        loadNoticeFail(msg);
+      }
+      continue;
+    }
+
     if (!EXT.test(f.name)) continue;
     const entries = (isFantom(f.name) && !nativeBridge.active)
       ? await fantomEntries(f)
       : [{ name: f.name, size: f.size, file: f, nord: isNord(f.name), fantom: isFantom(f.name), wav: isWav(f.name), slice: (a, b) => f.slice(a, b) }];
     for (const e of entries) {
       const targetList = module === "piano" ? pianoSounds[pianoLayer] : (module === "strings" ? stringsSounds : synthSounds);
-      let i = targetList.findIndex((s) => s.name === e.name && s.file?.size === f.size);
-      if (i < 0) {
-        targetList.push({...e});
-        i = targetList.length - 1;
-      }
+      const i = upsertSoundItem(targetList, e);
       if (first < 0) first = i;
     }
   }
@@ -1198,10 +1394,33 @@ async function addFiles(files, module = "piano", layer = null) {
   if (module === "piano") renderPianoList();
   else if (module === "strings") renderStringsList();
   else if (module === "synth") renderSynthList();
+
   if (first >= 0) {
-    if (module === "piano") selectPiano(first, pianoLayer);
-    else if (module === "strings") selectStrings(first, state.focus.strings);
-    else if (module === "synth") selectSynthSound(first);
+    if (module === "piano") await selectPiano(first, pianoLayer);
+    else if (module === "strings") await selectStrings(first, state.focus.strings);
+    else if (module === "synth") await selectSynthSound(first);
+  } else if (firstBackupSummary?.pianoCount > 0 && firstBackupSummary.firstPianoIdx >= 0) {
+    await selectPiano(firstBackupSummary.firstPianoIdx, pianoLayer);
+  } else if (firstBackupSummary?.sampleCount > 0 && firstBackupSummary.firstStringsIdx >= 0) {
+    await selectStrings(firstBackupSummary.firstStringsIdx, state.focus.strings);
+  }
+
+  if (firstBackupSummary) {
+    const total = firstBackupSummary.pianoCount + firstBackupSummary.sampleCount;
+    if (total === 0) {
+      const msg = firstBackupSummary.programCount > 0
+        ? `${firstBackupSummary.programCount} programas (.ns4p) sem .npno/.nsmp`
+        : "Nenhum timbre .npno/.nsmp encontrado no backup";
+      oled(firstBackupSummary.label, msg, layerSummary(), 0);
+      loadNoticeDone();
+    } else {
+      oled(
+        `${firstBackupSummary.label} (Backup)`,
+        `${firstBackupSummary.pianoCount} pianos · ${firstBackupSummary.sampleCount} samples`,
+        layerSummary(),
+        0
+      );
+    }
   }
 }
 
@@ -1479,7 +1698,7 @@ function renderStringsList() {
   const L = state.focus.strings || "A";
   const cur = loadedStringsIndex[L];
   const none = L === "B" ? `<li><button data-i="-1" class="${cur < 0 ? "on" : ""}"><span class="led"></span><span class="nm">Nenhum</span></button></li>` : "";
-  if (!stringsSounds.length && !none) { ul.innerHTML = `<li class="empty">Solte .sf2, .npno, .nsmp3, .nsmp4 ou .wav aqui</li>`; return; }
+  if (!stringsSounds.length && !none) { ul.innerHTML = `<li class="empty">Solte .sf2, .npno, .nsmp*, .ns4b ou .wav aqui</li>`; return; }
   ul.innerHTML = none + stringsSounds.map((s, i) => `<li><button data-i="${i}" class="${i === cur ? "on" : ""}" title="${s.name.replace(EXT, "")}"><span class="led"></span><span class="nm">${s.name.replace(EXT, "")}</span></button></li>`).join("");
 }
 

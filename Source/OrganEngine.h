@@ -219,7 +219,7 @@ public:
                 if (!v.active) continue;
 
                 const OrganModel m = models[v.manual];
-                const float mGain = manualGains[v.manual] * 0.14f;
+                const float mGain = manualGains[v.manual] * 0.22f;
                 const double percInc = v.percFreq * invSR;
                 double barIncs[9];
                 for (int i = 0; i < 9; ++i) barIncs[i] = v.freqs[i] * invSR;
@@ -306,7 +306,7 @@ public:
                 }
                 vibWrite = (vibWrite + 1) & 1023;
 
-                const float preamped = fastTanh((drySample - 0.025f * drySample * drySample) * driveGain) * driveNorm * 0.92f;
+                const float preamped = fastTanh((drySample - 0.025f * drySample * drySample) * driveGain) * driveNorm;
 
                 float outSampleL = preamped;
                 float outSampleR = preamped;

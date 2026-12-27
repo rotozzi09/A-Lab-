@@ -38,6 +38,7 @@
 #include "WebView2.h"
 #include "CrossPlatformHost.h"
 #include "EmbeddedWebUI.h"
+#include "NordBackupExtractor.h"
 
 #include <algorithm>
 #include <array>
@@ -567,6 +568,9 @@ public:
         if (type == "pickSoundFiles") {
             return pickFilesDialog(hwnd);
         }
+        if (type == "extractNordBackup") {
+            return extractNordBackupReq(payload);
+        }
         if (type == "loadSound") {
             return loadSound(payload);
         }
@@ -631,7 +635,7 @@ public:
             } else if (param == "sectionLevel") {
                 std::string sec = payload.getStr("section", "piano");
                 float val = static_cast<float>(payload.getNum("value", 0.8));
-                float gain = val * val * 1.4f;
+                float gain = val * val * 1.65f;
                 if (sec == "piano") {
                     pianoSecLevel_ = gain;
                     host_.setSectionGain(nord::Sf2SectionKind::PianoA, pianoSecLevel_ * layerGain_[1]);
@@ -759,12 +763,69 @@ private:
         return out;
     }
 
+    JsonValue extractNordBackupReq(const JsonValue& payload) {
+        std::string name = payload.getStr("name", "backup.ns4b");
+        std::string path = payload.getStr("path", "");
+        std::string b64 = payload.getStr("base64", "");
+
+        std::wstring backupsDirW = cacheDir_ + L"\\NordBackups";
+        CreateDirectoryW(backupsDirW.c_str(), nullptr);
+
+        std::string resolvedPath = path;
+        std::wstring tempW;
+        if (resolvedPath.empty() && !b64.empty()) {
+            auto bytes = decodeBase64(b64);
+            if (!bytes.empty()) {
+                std::string safe;
+                for (char c : name) {
+                    safe.push_back((std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-') ? c : '_');
+                }
+                tempW = backupsDirW + L"\\upload_" + utf8ToWide(safe.empty() ? "backup.ns4b" : safe);
+                std::ofstream ofs(std::filesystem::path(tempW), std::ios::binary | std::ios::trunc);
+                ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                resolvedPath = wideToUtf8(tempW);
+            }
+        }
+
+        if (resolvedPath.empty()) {
+            JsonValue res = JsonValue::makeObj();
+            res.objVal["ok"] = JsonValue::makeBool(false);
+            res.objVal["error"] = JsonValue::makeStr("Arquivo de backup Nord nao encontrado.");
+            return res;
+        }
+
+        nord::NordBackupExtractResult res = nord::extractNordBackup(resolvedPath, wideToUtf8(backupsDirW));
+        if (!tempW.empty()) {
+            std::error_code ec;
+            std::filesystem::remove(std::filesystem::path(tempW), ec);
+        }
+
+        JsonValue out = JsonValue::makeObj();
+        out.objVal["ok"] = JsonValue::makeBool(res.ok);
+        out.objVal["error"] = JsonValue::makeStr(res.error);
+        out.objVal["backupName"] = JsonValue::makeStr(res.backupName);
+        out.objVal["programCount"] = JsonValue::makeNum(res.programCount);
+        out.objVal["skippedCount"] = JsonValue::makeNum(res.skippedCount);
+        JsonValue arr = JsonValue::makeArr();
+        for (const auto& e : res.entries) {
+            JsonValue item = JsonValue::makeObj();
+            item.objVal["name"] = JsonValue::makeStr(e.name);
+            item.objVal["path"] = JsonValue::makeStr(e.path);
+            item.objVal["size"] = JsonValue::makeNum(static_cast<double>(e.size));
+            item.objVal["kind"] = JsonValue::makeStr(e.kind);
+            item.objVal["archivePath"] = JsonValue::makeStr(e.archivePath);
+            arr.arrVal.push_back(std::move(item));
+        }
+        out.objVal["entries"] = std::move(arr);
+        return out;
+    }
+
     JsonValue pickFilesDialog(HWND hwnd) {
         std::vector<wchar_t> fileBuf(32768, L'\0');
         OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = hwnd;
-        ofn.lpstrFilter = L"Instrumentos & Audio (*.sf2;*.sf3;*.sfz;*.npno;*.nsmp;*.nsmp3;*.nsmp4;*.svz;*.wav;*.aiff;*.flac;*.ogg;*.mp3)\0*.sf2;*.sf3;*.sfz;*.npno;*.nsmp;*.nsmp3;*.nsmp4;*.svz;*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3\0Todos os arquivos (*.*)\0*.*\0";
+        ofn.lpstrFilter = L"Instrumentos, Backups Nord & Audio (*.sf2;*.sf3;*.sfz;*.npno;*.nsmp;*.nsmp3;*.nsmp4;*.ns4b;*.ns3fb;*.ns3b;*.ns2b;*.ne6b;*.ne5b;*.nl4b;*.svz;*.wav;*.aiff;*.flac;*.ogg;*.mp3)\0*.sf2;*.sf3;*.sfz;*.npno;*.nsmp;*.nsmp3;*.nsmp4;*.ns4b;*.ns3fb;*.ns3b;*.ns2b;*.ne6b;*.ne5b;*.nl4b;*.svz;*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3\0Todos os arquivos (*.*)\0*.*\0";
         ofn.lpstrFile = fileBuf.data();
         ofn.nMaxFile = static_cast<DWORD>(fileBuf.size());
         ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_ALLOWMULTISELECT;

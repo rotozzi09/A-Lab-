@@ -111,7 +111,7 @@ public:
     }
 
     // ---- Parameter setters ----
-    void setMaster(float v) noexcept { master_ = std::clamp(v, 0.0f, 1.5f); }
+    void setMaster(float v) noexcept { master_ = std::clamp(v, 0.0f, 2.0f); }
     float getMaster() const noexcept { return master_; }
     void setBass(float v) noexcept { bass_ = std::clamp(v, 0.0f, 1.0f); recomputeEQ(); }
     void setMid(float v) noexcept { mid_ = std::clamp(v, 0.0f, 1.0f); recomputeEQ(); }
@@ -246,7 +246,7 @@ public:
 
     // ---- Master FX Chain (Mod1 -> Chorus -> Compressor -> 3-Band EQ -> Delay -> Reverb) ----
     // modInL/modInR may be nullptr if no per-section mod send bus is provided.
-    void processMaster(float* L, float* R, const float* modInL, const float* modInR, int n) noexcept {
+    void processMaster(float* L, float* R, const float* modInL, const float* modInR, int n, bool applyLimiter = true) noexcept {
         if (n <= 0 || !L || !R) return;
         constexpr double kTwoPi = 6.28318530717958647692;
         const double invSr = 1.0 / sr_;
@@ -279,8 +279,8 @@ public:
                     }
                     case ModType::Pan: {
                         const float p = lfo * mAmt;
-                        wetL = inL * (std::max(0.0f, -p) * 0.5f - std::max(0.0f, p) * 0.7f);
-                        wetR = inR * (std::max(0.0f, p) * 0.5f - std::max(0.0f, -p) * 0.7f);
+                        wetL = inL * (std::max(0.0f, -p) * 0.45f - std::max(0.0f, p) * 0.85f);
+                        wetR = inR * (std::max(0.0f, p) * 0.45f - std::max(0.0f, -p) * 0.85f);
                         break;
                     }
                     case ModType::Chorus: {
@@ -347,7 +347,7 @@ public:
         // 3. Master Compressor
         const bool doComp = (comp_ > 0.01f);
         if (doComp) {
-            const float thresh = 0.72f - comp_ * 0.52f;
+            const float thresh = 0.58f - comp_ * 0.44f;
             const float ratio = 1.0f + comp_ * 5.0f;
             const float atk = std::exp(-1.0f / static_cast<float>(0.008 * sr_));
             const float rel = std::exp(-1.0f / static_cast<float>(0.120 * sr_));
@@ -436,11 +436,11 @@ public:
             }
             const float room = std::clamp(baseRoom * (0.65f + reverbSize_ * 0.52f), 0.35f, 0.96f);
             const float damp = std::clamp(baseDamp + (1.0f - reverbTone_) * 0.48f - reverbTone_ * 0.12f, 0.05f, 0.82f);
-            const float wet = reverbWet_ * 0.52f;
+            const float wet = reverbWet_ * 0.62f;
             float blockE = 0.0f;
 
             for (int s = 0; s < n; ++s) {
-                const float in = 0.5f * (L[s] + R[s]) * 0.35f;
+                const float in = 0.5f * (L[s] + R[s]) * 0.42f;
                 float outL = 0.0f, outR = 0.0f;
 
                 for (int i = 0; i < 4; ++i) {
@@ -477,6 +477,24 @@ public:
             }
             reverbEnergy_ = blockE;
         }
+
+        // 7. Transparent soft-knee master safety limiter (unity below 0.78, smooth ceiling ~0.96)
+        if (applyLimiter) {
+            for (int s = 0; s < n; ++s) {
+                L[s] = softLimit(L[s]);
+                R[s] = softLimit(R[s]);
+            }
+        }
+    }
+
+    static inline float softLimit(float x) noexcept {
+        constexpr float kThresh = 0.78f;
+        constexpr float kHead = 0.18f;
+        const float ax = std::fabs(x);
+        if (ax <= kThresh) return x;
+        const float over = (ax - kThresh) / kHead;
+        const float limited = kThresh + kHead * (over / (1.0f + over));
+        return (x >= 0.0f) ? limited : -limited;
     }
 
 private:
@@ -586,7 +604,7 @@ private:
     }
 
     double sr_ = 48000.0;
-    float master_ = 0.8f;
+    float master_ = 1.12f;
     float bass_ = 0.5f, mid_ = 0.5f, treble_ = 0.5f;
     bool eqActive_ = false;
     std::array<Biquad, 3> eqL_{}, eqR_{};

@@ -242,7 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         panel.title = "Selecionar timbres para \(module.capitalized)"
-        let exts = ["sf2", "sf3", "sfz", "npno", "nsmp", "nsmp3", "nsmp4", "svz", "wav", "aif", "aiff", "flac", "ogg", "mp3"]
+        let exts = ["sf2", "sf3", "sfz", "npno", "nsmp", "nsmp3", "nsmp4", "ns4b", "ns3fb", "ns3b", "ns2b", "ne6b", "ne5b", "nl4b", "svz", "wav", "aif", "aiff", "flac", "ogg", "mp3"]
         panel.allowedFileTypes = exts
         panel.beginSheetModal(for: window) { response in
             guard response == .OK else {

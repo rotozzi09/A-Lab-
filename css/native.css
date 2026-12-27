@@ -221,8 +221,8 @@ svg.ic { overflow: visible; }
 .stage .m-synth .amp-col { position: absolute; right: -3px; top: 76px; width: 68px; height: 290px; padding: 5px 3px; justify-content: space-between; }
 .stage .section .sec-foot, .stage .m-program .sec-foot { position: absolute; left: 12px; bottom: 10px; margin: 0; }
 .stage .sec-body { flex: none; gap: 10px; }
-.stage .fader { height: 136px; }
-.stage :is(.m-piano, .m-synth) .fader { height: 150px; }
+.stage .fader { height: 136px; --fader-travel: 100px; }
+.stage :is(.m-piano, .m-synth) .fader { height: 150px; --fader-travel: 114px; }
 .stage .well, .stage .m-organ .drawbars, .stage .m-organ .opts .col, .stage .m-piano .inset, .stage .m-program .programs {
   border-radius: 6px; background: #0000002e; box-shadow: var(--well);
 }
@@ -235,10 +235,10 @@ svg.ic { overflow: visible; }
 .stage .m-organ .selector.multi button { padding: 4px 6px; min-width: 64px; }
 
 /* Piano & Strings: lista 162 × 192 + Load; Dynamics e Timbre em caixas. */
-.stage :is(.m-piano, .m-synth, .m-strings) .type-list:not(.sm) { width: 162px; height: 192px; max-height: none; }
-.stage :is(.m-piano, .m-synth, .m-strings) .load-btn-group { width: 162px; height: 28px; margin-top: 8px; display: flex; gap: 4px; }
+.stage :is(.m-piano, .m-synth, .m-strings) .type-list:not(.sm) { width: 154px; height: 192px; max-height: none; }
+.stage :is(.m-piano, .m-synth, .m-strings) .load-btn-group { width: 154px; height: 28px; margin-top: 8px; display: flex; gap: 4px; }
 .stage :is(.m-piano, .m-synth, .m-strings) .load-btn-group .load-btn { width: auto; flex: 1; height: 28px; justify-content: center; margin-top: 0; padding: 0 4px; font-size: 10px; }
-.stage :is(.m-piano, .m-synth, .m-strings) > .load-btn { width: 162px; height: 28px; justify-content: center; margin-top: 8px; }
+.stage :is(.m-piano, .m-synth, .m-strings) > .load-btn { width: 154px; height: 28px; justify-content: center; margin-top: 8px; }
 .stage .m-synth .syn-view-pane .sec-foot { left: 0; right: 70px; gap: 4px; font-size: 9.5px; letter-spacing: 0.9px; }
 .stage .m-synth .syn-view-pane .sec-foot > span:first-child { margin-right: 1px; }
 .stage .m-synth .syn-view-pane .sec-foot .mini { width: 20px; height: 20px; }
@@ -311,11 +311,11 @@ svg.ic { overflow: visible; }
 .stage .m-synth .knob.xs .wrap { --r: 13px; width: 32px; height: 32px; }
 .stage .m-synth .knob { font-size: 9px; }
 .stage .m-synth .sec-body { gap: 8px; }
-/* Piano: fader 34 · lista 162 · coluna 64, como no nativo. */
+/* Piano: fader 34 · lista 154 · coluna 82, com espaço folgado pros botões de ciclo. */
 .stage .m-piano .sec-body { gap: 8px; }
-.stage .m-piano .sec-body > .col.grow { flex: none; width: 162px; }
-.stage .m-piano .sec-body > .col:not(.grow) { width: 74px; }
-.stage .m-piano .type-list { width: 162px; }
+.stage .m-piano .sec-body > .col.grow { flex: none; width: 154px; }
+.stage .m-piano .sec-body > .col:not(.grow) { width: 82px; }
+.stage .m-piano .type-list { width: 154px; }
 /* Displays estreitos do Synth: só o rótulo da esquerda (o da direita encavalava). */
 .stage .m-synth :is(.filter, .env) .viz-r { display: none; }
 .oled-status .st { opacity: .45; }

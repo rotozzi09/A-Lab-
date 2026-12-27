@@ -1055,7 +1055,7 @@ void Sf2VoicePool::renderSplit(const Sf2RenderBuses& buses, const Sf2RenderParam
         const double loopEndD = static_cast<double>(z.loopEnd);
         const double loopLenD = static_cast<double>(loopLen);
         const bool loopAllowed = (loopLen > 0) && (z.sampleModes == 1 || z.sampleModes == 3);
-        const float gainScale = v.velocityGain * layerGain * 0.65f;
+        const float gainScale = v.velocityGain * layerGain * 0.98f;
         const bool useHermite = params.useHermiteInterpolation;
 
         for (int s = 0; s < numSamples; ++s) {
